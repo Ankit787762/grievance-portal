@@ -7,6 +7,7 @@
     "start": "node src/server.js",
     "worker": "node src/worker.js",
     "migrate": "node db/migrate.js",
+    "bootstrap:admin": "node scripts/bootstrapAdmin.js",
     "test": "jest --runInBand"
   },
   "jest": {
