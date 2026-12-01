@@ -90,7 +90,7 @@ export default function Detail() {
   const { messages = [], history = [], attachments = [], notes } = data;
   const staff = user.role !== 'contractor';
   const officer = user.role === 'officer';
-  const own = user.role === 'contractor' && g.raised_by === user.id;
+  const own = user.role === 'contractor' && g.company_id === user.company_id;
   const sendFiles = async (context) => {
     const fd = new FormData();
     files.forEach((file) => fd.append('files', file));
@@ -168,7 +168,19 @@ export default function Detail() {
     } finally { setBusy(false); }
   };
   const needText = (fn) => () => text.trim() ? fn() : setErr('Please write a message first.');
+  const startReview = async () => {
+    setBusy(true); setErr('');
+    try {
+      await api(`/grievances/${id}/start-review`, { method: 'POST' });
+      reload();
+    } catch (e) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
   const active = ['Acknowledged', 'Under review', 'Reopened'].includes(g.status);
+  const canResolve = active || g.status === 'Breached';
 
   return (
     <div className="grid lg:grid-cols-3 gap-4">
@@ -216,12 +228,14 @@ export default function Detail() {
           <Err e={err} />
           <Err e={location.state?.notice} />
           <div className="space-y-3 mt-2">
-            {((officer && (g.status === 'Submitted' || active)) || (own && ['Awaiting contractor', 'Resolved'].includes(g.status))) && (
+            {((officer && (g.status === 'Submitted' || canResolve)) || (own && ['Awaiting contractor', 'Resolved'].includes(g.status))) && (
               <div className="space-y-2"><textarea rows={4} className={inputCls} placeholder={officer ? 'Write a reply, request or note…' : 'Write your response…'} value={text} onChange={(e) => setText(e.target.value)} /><input type="file" multiple className="text-xs" onChange={(e) => setFiles([...e.target.files])} />{officer && <p className="text-xs text-slate-500">Files sent with “Add as internal note” stay private to officers.</p>}</div>)}
             {officer && g.status === 'Submitted' && <Btn disabled={busy} onClick={() => act('acknowledge')}>Acknowledge</Btn>}
+            {officer && g.status === 'Acknowledged' && <Btn disabled={busy} onClick={startReview}>Start review</Btn>}
             {officer && active && (<div className="flex flex-wrap gap-2">
               <Btn variant="ghost" disabled={busy} onClick={needText(() => act('request-info', { message: text }))}>Ask contractor</Btn>
               <Btn disabled={busy} onClick={needText(() => act('resolve', { reply: text }))}>Resolve</Btn></div>)}
+            {officer && g.status === 'Breached' && <Btn disabled={busy} onClick={needText(() => act('resolve', { reply: text }))}>Resolve breached grievance</Btn>}
             {own && g.status === 'Awaiting contractor' && <Btn disabled={busy} onClick={needText(() => act('reply', { message: text }))}>Send reply</Btn>}
             {own && g.status === 'Submitted' && <div className="space-y-2">
               <p className="text-sm font-medium text-slate-700">Add supporting documents</p>
@@ -234,14 +248,14 @@ export default function Detail() {
               <div className="flex gap-2"><Btn disabled={busy} onClick={() => act('accept', { rating, comment: text || null })}>Accept & close</Btn>
                 <Btn variant="danger" disabled={busy} onClick={needText(() => act('reopen', { reason: text }))}>Dispute</Btn></div>
               <p className="text-xs text-slate-500">You can dispute within 10 days of resolution.</p></div>)}
-            {!(officer ? g.status === 'Submitted' || active : own && ['Awaiting contractor', 'Resolved'].includes(g.status)) && <p className="text-sm text-slate-500">No actions available in status “{g.status}”.</p>}
+            {!(officer ? g.status === 'Submitted' || canResolve : own && ['Awaiting contractor', 'Resolved'].includes(g.status)) && <p className="text-sm text-slate-500">No actions available in status “{g.status}”.</p>}
           </div>
         </Card>
         <Card title="Timeline">
           <ol className="space-y-3 border-l border-slate-200 pl-4">{history.map((h) => (
             <li key={h.id} className="text-sm relative"><span className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-blue-500" />
               <p className="font-medium capitalize">{h.action.replace('_', ' ')}{h.to_status && ` → ${h.to_status}`}{h.to_level && h.from_level !== h.to_level ? ` (L${h.from_level} → L${h.to_level})` : ''}</p>
-              {h.from_officer_name && h.to_officer_name && h.from_officer_name !== h.to_officer_name && <p className="text-slate-600">{h.from_officer_name} (on leave) → {h.to_officer_name}</p>}
+              {h.action === 'leave_redirected' && h.from_officer_name && h.to_officer_name && <p className="text-slate-600">{h.from_officer_name} (on leave) → {h.to_officer_name}</p>}
               {h.detail && <p className="text-slate-600">{h.detail}</p>}
               <p className="text-xs text-slate-500">{h.actor_name || 'System'} · {fmt(h.created_at)}</p></li>))}</ol>
         </Card>

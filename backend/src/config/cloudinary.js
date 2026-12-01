@@ -11,6 +11,7 @@ function getClient() {
     api_key: CLOUDINARY_API_KEY,
     api_secret: CLOUDINARY_API_SECRET,
     secure: true,
+    debug: process.env.CLOUDINARY_DEBUG === 'true',
   });
   return cloudinary;
 }

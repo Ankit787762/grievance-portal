@@ -1,5 +1,6 @@
 const { pool, withTransaction } = require('../../config/db');
 const clock = require('../../core/clock');
+const auditService = require('../audit/audit.service');
 const AppError = require('../../utils/AppError');
 
 async function list(packageId, category) {
@@ -17,6 +18,14 @@ async function list(packageId, category) {
 
 async function save(input, actorId) {
   return withTransaction(async (client) => {
+    const existingResult = await client.query(
+      `SELECT id, officer_id
+       FROM routing_rules
+       WHERE category = $1 AND package_id = $2 AND level = $3
+       FOR UPDATE`,
+      [input.category, input.package_id, input.level]
+    );
+    const existing = existingResult.rows[0];
     const officerResult = await client.query(
       `SELECT id, level
        FROM users
@@ -36,16 +45,16 @@ async function save(input, actorId) {
        RETURNING id, package_id, category, level, officer_id`,
       [input.category, input.package_id, input.level, input.officer_id, now]
     );
-    await client.query(
-      `INSERT INTO audit_log (actor_id, entity_type, entity_id, action, field, new_value, created_at)
-       VALUES ($1, 'routing_rule', $2, 'upsert', 'officer_id', $3::jsonb, $4)`,
-      [
-        actorId,
-        result.rows[0].id,
-        JSON.stringify({ officer_id: input.officer_id, level: input.level }),
-        now,
-      ]
-    );
+    await auditService.record(client, {
+      actorId,
+      entityType: 'routing_rule',
+      entityId: result.rows[0].id,
+      action: existing ? 'update' : 'create',
+      field: 'officer_id',
+      oldValue: existing ? { officer_id: existing.officer_id } : null,
+      newValue: { officer_id: input.officer_id, level: input.level },
+      createdAt: now,
+    });
     return result.rows[0];
   });
 }

@@ -46,7 +46,7 @@ describe('admin setup APIs', () => {
       email: 'engineer@example.com',
       role: 'officer',
       level: 1,
-    }));
+    }), 'admin-id');
   });
 
   test('saves a package/category officer route', async () => {

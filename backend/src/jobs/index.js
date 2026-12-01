@@ -1,7 +1,10 @@
 const escalationWorker = require('./escalation.worker');
 const autoCloseWorker = require('./autoClose.worker');
 
-function startWorkers(intervalMs = 60_000) {
+function startWorkers(intervalMs = Number(process.env.WORKER_INTERVAL_MS || 60_000)) {
+  if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0) {
+    throw new Error('WORKER_INTERVAL_MS must be a positive integer.');
+  }
   let running = false;
   const run = async () => {
     if (running) return;

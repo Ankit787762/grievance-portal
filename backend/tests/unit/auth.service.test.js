@@ -2,9 +2,9 @@ jest.mock('../../src/config/db', () => ({
   pool: { query: jest.fn() },
   withTransaction: jest.fn(),
 }));
-jest.mock('bcrypt', () => ({ compare: jest.fn() }));
+jest.mock('bcrypt', () => ({ compare: jest.fn(), hash: jest.fn() }));
 
-const { pool } = require('../../src/config/db');
+const { pool, withTransaction } = require('../../src/config/db');
 const bcrypt = require('bcrypt');
 const authService = require('../../src/modules/auth/auth.service');
 
@@ -42,5 +42,24 @@ describe('auth service user details', () => {
 
     expect(result.user.level).toBe(1);
     expect(pool.query.mock.calls[0][0]).toContain('role, level, company_id');
+  });
+
+  test('rejects contractor registration for an existing company', async () => {
+    const client = { query: jest.fn() };
+    withTransaction.mockImplementation((fn) => fn(client));
+    bcrypt.hash.mockResolvedValue('password-hash');
+    client.query
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ id: 'existing-company-id' }] });
+
+    await expect(authService.register({
+      name: 'Taylor',
+      company_name: 'Existing Co',
+      email: 'taylor@example.com',
+      password: 'secure-pass',
+    })).rejects.toMatchObject({
+      message: 'This company already has an account. Ask an administrator to add your user.',
+      status: 409,
+    });
   });
 });

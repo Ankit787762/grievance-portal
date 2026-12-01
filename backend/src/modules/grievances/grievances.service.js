@@ -1,7 +1,9 @@
 const { pool, withTransaction } = require('../../config/db');
 const clock = require('../../core/clock');
+const auditService = require('../audit/audit.service');
 const slaPolicy = require('../../core/slaPolicy');
 const workingDays = require('../../core/workingDays');
+const officerAssignment = require('../../core/officerAssignment');
 const AppError = require('../../utils/AppError');
 const duplicateService = require('./duplicate.service');
 
@@ -62,15 +64,16 @@ async function create(input, user) {
     const routingResult = await client.query(
       `SELECT rr.level, rr.officer_id
        FROM routing_rules rr
-       JOIN users u ON u.id = rr.officer_id AND u.is_active = TRUE
+      JOIN users u ON u.id = rr.officer_id
+        AND u.role = 'officer' AND u.level = rr.level AND u.is_active = TRUE
        WHERE rr.package_id = $1 AND rr.category = $2`,
       [input.package_id, input.category]
     );
     const officersByLevel = Object.fromEntries(
       routingResult.rows.map((routing) => [routing.level, routing.officer_id])
     );
-    if (!officersByLevel[1]) {
-      throw new AppError('No Level 1 officer is configured for this package and category. Ask an administrator to configure routing.', 409);
+    if (![1, 2, 3].every((level) => officersByLevel[level])) {
+      throw new AppError('Complete active officer routing for all three levels before submitting this grievance.', 409);
     }
 
     if (input.duplicate_of) {
@@ -84,8 +87,22 @@ async function create(input, user) {
     }
 
     const submittedAt = await clock.now(client);
+    const levelOneAssignment = await officerAssignment.assignCurrentOfficer(
+      client,
+      officersByLevel[1],
+      1,
+      submittedAt
+    );
+    if (!levelOneAssignment.officerId) {
+      throw new AppError(
+        levelOneAssignment.reason === 'missing_alternate'
+          ? 'The Level 1 officer is on leave but has no active alternate. Ask an administrator to update leave assignments.'
+          : 'The configured Level 1 officer is no longer active.',
+        409
+      );
+    }
     const deadlines = await slaPolicy.deadlines(client, submittedAt, 1);
-    const officerId = officersByLevel[1];
+    const officerId = levelOneAssignment.officerId;
     const result = await client.query(
       `INSERT INTO grievances (
          company_id, raised_by, package_id, category, subject, description,
@@ -93,7 +110,7 @@ async function create(input, user) {
          officer_l3_id, current_officer_id, submitted_at, sla_start_at, level_started_at,
          ack_due_at, original_deadline, current_deadline
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $10, $13, $14, $14, $15, $16, $16)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, $17)
        RETURNING id, grievance_no, status, current_level, current_deadline`,
       [
         user.company_id,
@@ -105,9 +122,10 @@ async function create(input, user) {
         input.amount_involved ?? null,
         input.related_ref || null,
         input.duplicate_of || null,
-        officerId,
+        officersByLevel[1],
         officersByLevel[2] || null,
         officersByLevel[3] || null,
+        officerId,
         submittedAt,
         deadlines.sla_start_at,
         deadlines.ack_due_at,
@@ -122,6 +140,21 @@ async function create(input, user) {
        ) VALUES ($1, 'submitted', 'Submitted', 1, 1, $2, $3, 'Grievance submitted by contractor', $4)`,
       [grievance.id, user.id, officerId, submittedAt]
     );
+    if (levelOneAssignment.redirected) {
+      await client.query(
+        `INSERT INTO grievance_history (
+           grievance_id, action, from_status, to_status, from_level, to_level,
+           from_officer_id, to_officer_id, detail, created_at
+         ) VALUES ($1, 'leave_redirected', 'Submitted', 'Submitted', 1, 1, $2, $3, $4, $5)`,
+        [
+          grievance.id,
+          officersByLevel[1],
+          officerId,
+          'Level 1 officer was on leave; assigned to the named alternate.',
+          submittedAt,
+        ]
+      );
+    }
     await client.query(
       `INSERT INTO audit_log (actor_id, entity_type, entity_id, action, new_value, created_at)
        VALUES ($1, 'grievance', $2, 'create', $3::jsonb, $4)`,
@@ -152,7 +185,8 @@ async function create(input, user) {
 async function list(user, status) {
   const result = await pool.query(
     `SELECT g.id, g.grievance_no, g.subject, g.category, g.status, g.current_level,
-            g.current_deadline, g.submitted_at, g.company_id, c.name AS company_name,
+            g.amount_involved, g.related_ref, g.original_deadline, g.current_deadline,
+            g.submitted_at, g.company_id, c.name AS company_name,
             officer.name AS current_officer_name
      FROM grievances g
      JOIN companies c ON c.id = g.company_id
@@ -279,6 +313,30 @@ async function acknowledge(id, user) {
   });
 }
 
+async function startReview(id, user) {
+  return withTransaction(async (client) => {
+    const grievance = await requireAssignedOfficer(client, id, user);
+    if (grievance.status !== 'Acknowledged') {
+      throw new AppError('Only acknowledged grievances can start review.', 409);
+    }
+    const now = await clock.now(client);
+    await client.query(
+      `UPDATE grievances SET status = 'Under review', updated_at = $1
+       WHERE id = $2`,
+      [now, id]
+    );
+    await client.query(
+      `INSERT INTO grievance_history
+       (grievance_id, action, from_status, to_status, from_level, to_level, actor_id, detail, created_at)
+       VALUES ($1, 'started_review', 'Acknowledged', 'Under review', $2, $2, $3, 'Officer started review', $4)`,
+      [id, grievance.current_level, user.id, now]
+    );
+    await recordStatusChange(client, grievance, 'Under review', user.id, now);
+    await notifyParties(client, grievance, user.id, 'review_started', 'Under review', now);
+    return { id, status: 'Under review' };
+  });
+}
+
 async function requestInfo(id, message, user) {
   const body = typeof message === 'string' ? message.trim() : '';
   if (!body) throw new AppError('Please write a message first.', 400);
@@ -320,7 +378,7 @@ async function resolve(id, reply, user) {
   if (!body) throw new AppError('Please write a resolution reply first.', 400);
   return withTransaction(async (client) => {
     const grievance = await requireAssignedOfficer(client, id, user);
-    if (!['Acknowledged', 'Under review', 'Reopened'].includes(grievance.status)) {
+    if (!['Acknowledged', 'Under review', 'Reopened', 'Breached'].includes(grievance.status)) {
       throw new AppError('This grievance cannot be resolved in its current status.', 409);
     }
     const now = await clock.now(client);
@@ -361,14 +419,22 @@ async function addNote(id, body, user) {
        VALUES ($1, $2, $3, $4) RETURNING *`,
       [id, user.id, text, now]
     );
+    await auditService.record(client, {
+      actorId: user.id,
+      entityType: 'internal_note',
+      entityId: result.rows[0].id,
+      action: 'create',
+      newValue: { grievance_id: id, body: text },
+      createdAt: now,
+    });
     return result.rows[0];
   });
 }
 
 async function requireContractorGrievance(client, id, user) {
   const result = await client.query(
-    'SELECT * FROM grievances WHERE id = $1 AND raised_by = $2 FOR UPDATE',
-    [id, user.id]
+    'SELECT * FROM grievances WHERE id = $1 AND company_id = $2 FOR UPDATE',
+    [id, user.company_id]
   );
   if (!result.rows[0]) throw new AppError('Grievance not found.', 404);
   return result.rows[0];
@@ -484,6 +550,6 @@ async function reopen(id, reason, user) {
 }
 
 module.exports = {
-  create, list, get, duplicates, acknowledge, requestInfo, resolve, addNote,
+  create, list, get, duplicates, acknowledge, startReview, requestInfo, resolve, addNote,
   reply, accept, reopen,
 };

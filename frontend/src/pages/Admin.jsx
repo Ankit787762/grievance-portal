@@ -140,7 +140,15 @@ function Leaves() {
 
 export default function Admin() {
   const [tab, setTab] = useState('users');
-  const tabs = { clock: ['Test clock', TestClock], holidays: ['Holidays', Holidays], routing: ['Routing', Routing], users: ['Users', Users], packages: ['Packages', Packages], leaves: ['Leave', Leaves], audit: ['Audit', Audit] };
+  const tabs = {
+    ...(import.meta.env.DEV ? { clock: ['Test clock', TestClock] } : {}),
+    holidays: ['Holidays', Holidays],
+    routing: ['Routing', Routing],
+    users: ['Users', Users],
+    packages: ['Packages', Packages],
+    leaves: ['Leave', Leaves],
+    audit: ['Audit', Audit],
+  };
   const View = tabs[tab][1];
   return (
     <div className="space-y-4">

@@ -12,7 +12,7 @@ export default function Dashboard() {
   if (error) return <Err e={error} />;
   const byLevel = (d.open_by_level || []).map((r) => ({ label: `Level ${r.level}`, count: +r.count }));
   const byCat = (d.open_by_category || []).map((r) => ({ label: CATEGORIES[r.category] || r.category, count: +r.count }));
-  const ageing = (d.ageing || []).map((r) => ({ label: r.bucket + ' working days', count: +r.count }));
+  const ageing = (d.ageing || []).map((r) => ({ label: r.bucket, count: +r.count }));
   return (
     <div className="space-y-6">
       <div>
@@ -28,7 +28,7 @@ export default function Dashboard() {
       <div className="grid md:grid-cols-3 gap-4">
         <Card title="Open by level">{byLevel.length ? <Bars rows={byLevel} /> : <Empty>No data</Empty>}</Card>
         <Card title="Open by category">{byCat.length ? <Bars rows={byCat} /> : <Empty>No data</Empty>}</Card>
-        <Card title="Ageing">{ageing.length ? <Bars rows={ageing} /> : <Empty>No data</Empty>}</Card>
+        <Card title="Ageing (working days)">{ageing.length ? <Bars rows={ageing} /> : <Empty>No data</Empty>}</Card>
       </div>
       <Card title="Breach rate per officer">
         {!(d.breach_rate || []).length ? <Empty>No data</Empty> : (

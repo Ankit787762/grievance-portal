@@ -41,7 +41,10 @@ export default function Register() {
           </div>
           <Err e={err} />
           <Field label="Your name"><input autoComplete="name" required className={inputCls} placeholder="Full name" value={f.name} onChange={set('name')} /></Field>
-          <Field label="Company name"><input autoComplete="organization" required className={inputCls} placeholder="Registered company name" value={f.company_name} onChange={set('company_name')} /></Field>
+          <div>
+            <Field label="Company name"><input autoComplete="organization" required className={inputCls} placeholder="Registered company name" value={f.company_name} onChange={set('company_name')} /></Field>
+            <p className="mt-1.5 text-xs text-slate-500">If your company already has an account, ask an administrator to add you.</p>
+          </div>
           <Field label="Email"><input autoComplete="email" required type="email" className={inputCls} placeholder="you@company.com" value={f.email} onChange={set('email')} /></Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Password"><input autoComplete="new-password" required type="password" minLength={8} className={inputCls} placeholder="At least 8 characters" value={f.password} onChange={set('password')} /></Field>

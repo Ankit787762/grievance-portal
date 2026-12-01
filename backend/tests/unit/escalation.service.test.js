@@ -40,13 +40,20 @@ describe('escalation service', () => {
           officer_l3_id: 'officer-l3',
         }] };
       }
-      if (sql.includes('FROM user_leaves')) return { rows: [{ id: 'officer-l2-alt' }] };
-      if (sql.includes('SELECT id FROM users')) return { rows: [{ id: 'officer-l2' }] };
+      if (sql.includes('FROM users officer')) {
+        return { rows: [{
+          officer_id: 'officer-l2',
+          leave_id: 'leave-id',
+          alternate_id: 'officer-l2-alt',
+        }] };
+      }
       if (sql.includes('INSERT INTO grievance_escalations')) return { rows: [{ id: 'escalation-id' }] };
       return { rows: [] };
     });
 
     await expect(escalationService.processDue()).resolves.toBe(1);
+    const dueQuery = client.query.mock.calls.find(([sql]) => sql.includes('SELECT * FROM grievances'));
+    expect(dueQuery[0]).toContain("status = 'Submitted' AND ack_due_at <= $1");
     expect(slaPolicy.deadlines).toHaveBeenCalledWith(
       client,
       now,
@@ -60,6 +67,10 @@ describe('escalation service', () => {
       new Date('2026-12-18T12:30:00.000Z'),
       'grievance-id',
     ]);
+    expect(client.query).toHaveBeenCalledWith(
+      expect.stringContaining("'leave_redirected'"),
+      expect.arrayContaining(['officer-l2', 'officer-l2-alt'])
+    );
   });
 
   test('does not alter cases that are not overdue', async () => {
@@ -67,5 +78,41 @@ describe('escalation service', () => {
 
     await expect(escalationService.processDue()).resolves.toBe(0);
     expect(slaPolicy.deadlines).not.toHaveBeenCalled();
+  });
+
+  test('continues to an active higher-level officer when an intermediate route is unavailable', async () => {
+    client.query.mockImplementation(async (sql, params) => {
+      if (sql.includes('SELECT * FROM grievances')) {
+        return { rows: [{
+          id: 'grievance-id',
+          grievance_no: 'GRV-2026-000001',
+          status: 'Under review',
+          current_level: 1,
+          reopen_count: 0,
+          raised_by: 'contractor-id',
+          current_officer_id: 'officer-l1',
+          officer_l2_id: 'officer-l2',
+          officer_l3_id: 'officer-l3',
+        }] };
+      }
+      if (sql.includes('FROM users officer') && params[0] === 'officer-l2') {
+        return { rows: [] };
+      }
+      if (sql.includes('FROM users officer') && params[0] === 'officer-l3') {
+        return { rows: [{
+          officer_id: 'officer-l3',
+          leave_id: null,
+          alternate_id: null,
+        }] };
+      }
+      if (sql.includes('INSERT INTO grievance_escalations')) return { rows: [{ id: 'escalation-id' }] };
+      return { rows: [] };
+    });
+
+    await expect(escalationService.processDue()).resolves.toBe(1);
+    expect(slaPolicy.deadlines).toHaveBeenCalledWith(client, now, 3);
+    const update = client.query.mock.calls.find(([sql]) => sql.includes('UPDATE grievances'));
+    expect(update[1][0]).toBe(3);
+    expect(update[1][1]).toBe('officer-l3');
   });
 });

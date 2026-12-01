@@ -4,6 +4,11 @@ const { startWorkers } = require('./jobs');
 
 async function start() {
   await pool.query('SELECT 1');
+  if (process.env.ENABLE_WORKERS === 'false') {
+    console.log('Workflow workers are disabled by ENABLE_WORKERS.');
+    await pool.end();
+    return;
+  }
   const stopWorkers = startWorkers();
   console.log('Workflow workers started');
 

@@ -32,7 +32,7 @@ export default function List() {
             <select aria-label="Filter by status" className="min-h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30" value={status} onChange={(e) => setStatus(e.target.value)}>
               {STATUSES.map((s) => <option key={s} value={s}>{s || 'All statuses'}</option>)}
             </select>
-            <Btn variant="ghost" onClick={() => download('/grievances/export', 'grievance-register.csv')}>Export register</Btn>
+            <Btn variant="ghost" onClick={() => download('/grievances/export', 'grievance-register.xlsx')}>Export register</Btn>
           </div>
         </div>
         <p className="mt-3 text-xs text-slate-500">Missed deadlines are escalated automatically to the next officer level.</p>

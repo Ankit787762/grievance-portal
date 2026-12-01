@@ -206,7 +206,7 @@ CREATE TABLE attachments (
   mime_type     TEXT,
   size_bytes    BIGINT,
   url           TEXT NOT NULL,
-  public_id     TEXT,                                  -- Cloudinary id
+  public_id     TEXT,                                  -- Storage-provider object id
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT one_parent CHECK (NOT (message_id IS NOT NULL AND note_id IS NOT NULL)),
   -- anything linked to an internal note must be flagged internal

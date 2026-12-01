@@ -1,29 +1,7 @@
 const { withTransaction } = require('../config/db');
 const clock = require('./clock');
 const slaPolicy = require('./slaPolicy');
-
-async function findCurrentOfficer(client, officerId, level, now) {
-  const active = await client.query(
-    `SELECT id FROM users
-     WHERE id = $1 AND role = 'officer' AND level = $2 AND is_active = TRUE`,
-    [officerId, level]
-  );
-  if (!active.rows[0]) return null;
-
-  const alternate = await client.query(
-    `SELECT alternate.id
-     FROM user_leaves leave_record
-     JOIN users alternate ON alternate.id = leave_record.alternate_id
-     WHERE leave_record.user_id = $1
-       AND leave_record.start_date <= ($2::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
-       AND leave_record.end_date >= ($2::timestamptz AT TIME ZONE 'Asia/Kolkata')::date
-       AND alternate.role = 'officer' AND alternate.level = $3 AND alternate.is_active = TRUE
-     ORDER BY leave_record.end_date DESC
-     LIMIT 1`,
-    [officerId, now, level]
-  );
-  return alternate.rows[0]?.id || active.rows[0].id;
-}
+const officerAssignment = require('./officerAssignment');
 
 async function addNotifications(client, grievance, recipients, event, status, now) {
   for (const recipientId of [...new Set(recipients.filter(Boolean))]) {
@@ -67,7 +45,19 @@ async function escalate(grievance, client, now) {
   while (targetLevel <= 3 && !targetOfficerId) {
     const routedOfficerId = grievance[`officer_l${targetLevel}_id`];
     if (routedOfficerId) {
-      targetOfficerId = await findCurrentOfficer(client, routedOfficerId, targetLevel, now);
+      const assignment = await officerAssignment.assignCurrentOfficer(
+        client,
+        routedOfficerId,
+        targetLevel,
+        now
+      );
+      if (assignment.reason === 'missing_alternate') {
+        console.error(
+          `Cannot escalate ${grievance.grievance_no}: the Level ${targetLevel} officer is on leave without an active alternate.`
+        );
+        return false;
+      }
+      targetOfficerId = assignment.officerId;
     }
     if (!targetOfficerId) targetLevel += 1;
   }
@@ -77,13 +67,9 @@ async function escalate(grievance, client, now) {
     return false;
   }
 
-  const currentOfficerId = await findCurrentOfficer(
-    client,
-    targetOfficerId,
-    targetLevel,
-    now
-  );
-  if (!currentOfficerId) return false;
+  const currentOfficerId = targetOfficerId;
+  const routedOfficerId = grievance[`officer_l${targetLevel}_id`];
+  const redirected = currentOfficerId !== routedOfficerId;
   const deadlines = await slaPolicy.deadlines(client, now, targetLevel);
   const escalation = await client.query(
     `INSERT INTO grievance_escalations
@@ -127,6 +113,22 @@ async function escalate(grievance, client, now) {
       now,
     ]
   );
+  if (redirected) {
+    await client.query(
+      `INSERT INTO grievance_history
+       (grievance_id, action, from_status, to_status, from_level, to_level,
+        from_officer_id, to_officer_id, detail, created_at)
+       VALUES ($1, 'leave_redirected', 'Under review', 'Under review', $2, $2, $3, $4, $5, $6)`,
+      [
+        grievance.id,
+        targetLevel,
+        routedOfficerId,
+        currentOfficerId,
+        `Level ${targetLevel} officer was on leave; assigned to the named alternate.`,
+        now,
+      ]
+    );
+  }
   await recordAudit(client, grievance, 'Under review', targetLevel, now);
   await addNotifications(
     client,

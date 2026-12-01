@@ -20,7 +20,7 @@ async function create(req, res, next) {
 
 async function list(req, res, next) {
   try {
-    const items = await grievancesService.list(req.user, req.query.status);
+    const items = await grievancesService.list(req.user, req.validatedQuery.status);
     res.json({ data: { items } });
   } catch (err) {
     next(err);
@@ -30,30 +30,36 @@ async function list(req, res, next) {
 async function exportRegister(req, res, next) {
   try {
     const items = await grievancesService.list(req.user);
-    const columns = [
-      ['Grievance number', 'grievance_no'],
-      ['Subject', 'subject'],
-      ['Category', 'category'],
-      ['Status', 'status'],
-      ['Level', 'current_level'],
-      ['Company', 'company_name'],
-      ['Assigned officer', 'current_officer_name'],
-      ['Submitted', 'submitted_at'],
-      ['Current deadline', 'current_deadline'],
+    const workbook = new (require('exceljs').Workbook)();
+    const sheet = workbook.addWorksheet('Grievance register', {
+      views: [{ state: 'frozen', ySplit: 1 }],
+    });
+    sheet.columns = [
+      { header: 'Grievance number', key: 'grievance_no', width: 20 },
+      { header: 'Subject', key: 'subject', width: 40 },
+      { header: 'Category', key: 'category', width: 26 },
+      { header: 'Status', key: 'status', width: 24 },
+      { header: 'Level', key: 'current_level', width: 10 },
+      { header: 'Company', key: 'company_name', width: 30 },
+      { header: 'Assigned officer', key: 'current_officer_name', width: 28 },
+      { header: 'Amount involved', key: 'amount_involved', width: 18 },
+      { header: 'Related reference', key: 'related_ref', width: 24 },
+      { header: 'Submitted', key: 'submitted_at', width: 22 },
+      { header: 'Original deadline', key: 'original_deadline', width: 22 },
+      { header: 'Current deadline', key: 'current_deadline', width: 22 },
     ];
-    const escape = (value) => {
-      const text = String(value ?? '');
-      const safe = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
-      return `"${safe.replace(/"/g, '""')}"`;
-    };
-    const csv = [
-      columns.map(([label]) => escape(label)).join(','),
-      ...items.map((item) => columns.map(([, key]) => escape(item[key])).join(',')),
-    ].join('\r\n');
+    items.forEach((item) => sheet.addRow(item));
+    sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A8A' } };
+    for (const column of ['submitted_at', 'original_deadline', 'current_deadline']) {
+      sheet.getColumn(column).numFmt = 'dd mmm yyyy hh:mm';
+    }
+
+    const buffer = await workbook.xlsx.writeBuffer();
     res.status(200);
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="grievance-register.csv"');
-    res.send(`\uFEFF${csv}`);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="grievance-register.xlsx"');
+    res.send(buffer);
   } catch (err) {
     next(err);
   }
@@ -127,7 +133,7 @@ async function acknowledgement(req, res, next) {
 
 async function duplicates(req, res, next) {
   try {
-    const items = await grievancesService.duplicates(req.query, req.user);
+    const items = await grievancesService.duplicates(req.validatedQuery, req.user);
     res.json({ data: { items } });
   } catch (err) {
     next(err);
@@ -137,6 +143,12 @@ async function duplicates(req, res, next) {
 async function acknowledge(req, res, next) {
   try {
     res.json({ data: await grievancesService.acknowledge(req.params.id, req.user) });
+  } catch (err) { next(err); }
+}
+
+async function startReview(req, res, next) {
+  try {
+    res.json({ data: await grievancesService.startReview(req.params.id, req.user) });
   } catch (err) { next(err); }
 }
 
@@ -178,5 +190,5 @@ async function reopen(req, res, next) {
 
 module.exports = {
   create, list, exportRegister, get, acknowledgement, duplicates, acknowledge,
-  requestInfo, resolve, addNote, reply, accept, reopen,
+  startReview, requestInfo, resolve, addNote, reply, accept, reopen,
 };

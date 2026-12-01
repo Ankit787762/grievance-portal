@@ -1,6 +1,13 @@
 const https = require('https');
 const { EventEmitter } = require('events');
 const { PassThrough } = require('stream');
+const ExcelJS = require('exceljs');
+
+function parseBinary(response, callback) {
+  const chunks = [];
+  response.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+  response.on('end', () => callback(null, Buffer.concat(chunks)));
+}
 
 jest.mock('../../src/middlewares/authenticate', () => (req, res, next) => {
   req.user = {
@@ -104,7 +111,16 @@ describe('grievance and notification API routes', () => {
     );
   });
 
-  test('exports the current user grievance register as CSV', async () => {
+  test('rejects malformed grievance IDs before accessing grievance data', async () => {
+    const response = await request(app)
+      .get('/api/grievances/not-a-uuid')
+      .expect(400);
+
+    expect(response.body.error).toBeTruthy();
+    expect(grievancesService.get).not.toHaveBeenCalled();
+  });
+
+  test('exports the current user grievance register as an Excel workbook', async () => {
     grievancesService.list.mockResolvedValue([{
       grievance_no: 'GRV-2026-000001',
       subject: 'Unpaid, "overdue" bill',
@@ -119,11 +135,16 @@ describe('grievance and notification API routes', () => {
 
     const response = await request(app)
       .get('/api/grievances/export')
+      .buffer(true)
+      .parse(parseBinary)
       .expect(200)
-      .expect('Content-Type', /text\/csv/)
-      .expect('Content-Disposition', /grievance-register\.csv/);
+      .expect('Content-Type', /spreadsheetml\.sheet/)
+      .expect('Content-Disposition', /grievance-register\.xlsx/);
 
-    expect(response.text).toContain('"Unpaid, ""overdue"" bill"');
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(response.body);
+    expect(workbook.getWorksheet('Grievance register').getCell('B2').value)
+      .toBe('Unpaid, "overdue" bill');
     expect(grievancesService.list).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'contractor-id' })
     );
@@ -172,15 +193,15 @@ describe('grievance and notification API routes', () => {
 
     try {
       const response = await request(app)
-        .get('/api/grievances/grievance-id/attachments/attachment-id/preview')
+        .get('/api/grievances/297cb14f-c325-4f2e-90e9-f880bf123456/attachments/197cb14f-c325-4f2e-90e9-f880bf123456/preview')
         .expect(200)
         .expect('Content-Type', 'application/pdf')
         .expect('Content-Disposition', /inline/);
 
       expect(response.body.subarray(0, 5).toString()).toBe('%PDF-');
       expect(attachmentsService.getDownload).toHaveBeenCalledWith(
-        'grievance-id',
-        'attachment-id',
+        '297cb14f-c325-4f2e-90e9-f880bf123456',
+        '197cb14f-c325-4f2e-90e9-f880bf123456',
         expect.objectContaining({ id: 'contractor-id' })
       );
     } finally {
@@ -197,7 +218,7 @@ describe('grievance and notification API routes', () => {
     });
 
     const response = await request(app)
-      .get('/api/grievances/grievance-id/attachments/attachment-id/preview')
+      .get('/api/grievances/297cb14f-c325-4f2e-90e9-f880bf123456/attachments/197cb14f-c325-4f2e-90e9-f880bf123456/preview')
       .expect(415);
 
     expect(response.body.error).toMatch(/Download this attachment instead/);

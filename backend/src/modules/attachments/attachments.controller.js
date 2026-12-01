@@ -1,6 +1,7 @@
 const https = require('https');
 const { URL } = require('url');
 const cloudinary = require('../../config/cloudinary');
+const fileStorage = require('../../config/fileStorage');
 const clock = require('../../core/clock');
 const attachmentsService = require('./attachments.service');
 const AppError = require('../../utils/AppError');
@@ -76,6 +77,9 @@ async function streamAttachment(req, res, next, inline) {
     );
     if (inline && !previewableTypes.has(attachment.mime_type)) {
       throw new AppError('In-browser preview is available for PDF, JPEG, and PNG files. Download this attachment instead.', 415);
+    }
+    if (fileStorage.mode === 'local') {
+      return fileStorage.streamLocal(attachment.public_id, attachment, res, next, inline);
     }
     let downloadUrl = attachment.url;
     if (attachment.is_internal) {

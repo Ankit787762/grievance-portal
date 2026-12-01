@@ -1,6 +1,8 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { pool, withTransaction } = require('../../config/db');
+const clock = require('../../core/clock');
+const auditService = require('../audit/audit.service');
 const AppError = require('../../utils/AppError');
 
 function signToken(user, jwtSecret) {
@@ -15,14 +17,26 @@ async function register({ name, company_name, email, password }) {
 
   try {
     const user = await withTransaction(async (client) => {
-      const companyResult = await client.query(
-        'INSERT INTO companies (name) VALUES ($1) ON CONFLICT (name) DO NOTHING RETURNING id, name',
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtext(lower($1)), 0)',
         [company_name]
       );
-      const company = companyResult.rows[0] || (await client.query(
-        'SELECT id, name FROM companies WHERE name = $1',
+      const existingCompany = await client.query(
+        'SELECT id FROM companies WHERE lower(name) = lower($1) LIMIT 1',
         [company_name]
-      )).rows[0];
+      );
+      if (existingCompany.rows[0]) {
+        throw new AppError(
+          'This company already has an account. Ask an administrator to add your user.',
+          409
+        );
+      }
+
+      const companyResult = await client.query(
+        'INSERT INTO companies (name) VALUES ($1) RETURNING id, name',
+        [company_name]
+      );
+      const company = companyResult.rows[0];
 
       const userResult = await client.query(
         `INSERT INTO users (name, email, password_hash, role, company_id)
@@ -30,7 +44,30 @@ async function register({ name, company_name, email, password }) {
          RETURNING id, name, email, role, company_id`,
         [name, email, passwordHash, company.id]
       );
-      return userResult.rows[0];
+      const createdUser = userResult.rows[0];
+      const createdAt = await clock.now(client);
+      await auditService.record(client, {
+        actorId: createdUser.id,
+        entityType: 'company',
+        entityId: company.id,
+        action: 'create',
+        newValue: { name: company.name },
+        createdAt,
+      });
+      await auditService.record(client, {
+        actorId: createdUser.id,
+        entityType: 'user',
+        entityId: createdUser.id,
+        action: 'create',
+        newValue: {
+          name: createdUser.name,
+          email: createdUser.email,
+          role: createdUser.role,
+          company_id: createdUser.company_id,
+        },
+        createdAt,
+      });
+      return createdUser;
     });
 
     return {
@@ -40,6 +77,12 @@ async function register({ name, company_name, email, password }) {
   } catch (err) {
     if (err.code === '23505' && err.constraint === 'users_email_key') {
       throw new AppError('An account with this email already exists.', 409);
+    }
+    if (err.code === '23505' && err.constraint === 'companies_name_key') {
+      throw new AppError(
+        'This company already has an account. Ask an administrator to add your user.',
+        409
+      );
     }
     throw err;
   }

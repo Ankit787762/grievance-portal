@@ -12,14 +12,14 @@ async function get(user) {
     pool.query(
       `SELECT current_level AS level, COUNT(*)::int AS count
        FROM grievances g
-       WHERE ${scope} AND status NOT IN ('Resolved', 'Closed', 'Breached')
+       WHERE ${scope} AND status NOT IN ('Resolved', 'Closed')
        GROUP BY current_level ORDER BY current_level`,
       [user.role, user.id]
     ),
     pool.query(
       `SELECT category, COUNT(*)::int AS count
        FROM grievances g
-       WHERE ${scope} AND status NOT IN ('Resolved', 'Closed', 'Breached')
+       WHERE ${scope} AND status NOT IN ('Resolved', 'Closed')
        GROUP BY category ORDER BY category`,
       [user.role, user.id]
     ),
@@ -42,9 +42,9 @@ async function get(user) {
     pool.query(
       `SELECT officer.name AS officer, officer.id AS officer_id, officer.level,
               COUNT(*)::int AS total,
-              COUNT(*) FILTER (WHERE g.status = 'Breached')::int AS breached,
+              COUNT(*) FILTER (WHERE g.breached_at IS NOT NULL)::int AS breached,
               CASE WHEN COUNT(*) = 0 THEN 0
-                   ELSE COUNT(*) FILTER (WHERE g.status = 'Breached')::numeric / COUNT(*)
+                   ELSE COUNT(*) FILTER (WHERE g.breached_at IS NOT NULL)::numeric / COUNT(*)
               END AS rate
        FROM grievances g
        JOIN users officer ON officer.id = g.current_officer_id
@@ -54,13 +54,11 @@ async function get(user) {
       [user.role, user.id]
     ),
     pool.query(
-      `SELECT CASE
-                WHEN age.working_days <= 2 THEN '0-2'
-                WHEN age.working_days <= 5 THEN '3-5'
-                ELSE '6+'
-              END AS bucket,
-              COUNT(*)::int AS count
-       FROM (
+      `WITH buckets AS (
+         SELECT * FROM (VALUES
+           ('0-7', 1), ('8-15', 2), ('16-30', 3), ('30+', 4)
+         ) AS bucket_list(bucket, sort_order)
+       ), ageing AS (
          SELECT g.id,
                 GREATEST(
                   (SELECT COUNT(*)::int
@@ -91,14 +89,23 @@ async function get(user) {
                   0
                 ) AS working_days
          FROM grievances g
-         WHERE ${scope} AND g.status NOT IN ('Resolved', 'Closed', 'Breached')
-       ) age
-       GROUP BY bucket ORDER BY bucket`,
+         WHERE ${scope} AND g.status NOT IN ('Resolved', 'Closed')
+       )
+       SELECT buckets.bucket, COUNT(ageing.id)::int AS count
+       FROM buckets
+       LEFT JOIN ageing ON (
+         (buckets.bucket = '0-7' AND ageing.working_days BETWEEN 0 AND 7)
+         OR (buckets.bucket = '8-15' AND ageing.working_days BETWEEN 8 AND 15)
+         OR (buckets.bucket = '16-30' AND ageing.working_days BETWEEN 16 AND 30)
+         OR (buckets.bucket = '30+' AND ageing.working_days > 30)
+       )
+       GROUP BY buckets.bucket, buckets.sort_order
+       ORDER BY buckets.sort_order`,
       [user.role, user.id, now]
     ),
   ]);
   const breachResult = await pool.query(
-    `SELECT COUNT(*) FILTER (WHERE status = 'Breached')::int AS breached_count
+    `SELECT COUNT(*) FILTER (WHERE breached_at IS NOT NULL)::int AS breached_count
      FROM grievances g WHERE ${scope}`,
     [user.role, user.id]
   );

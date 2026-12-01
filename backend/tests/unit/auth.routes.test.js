@@ -91,4 +91,15 @@ describe('POST /api/auth/register', () => {
     expect(response.status).toBe(400);
     expect(authService.register).not.toHaveBeenCalled();
   });
+
+  test('rate-limits repeated login attempts', async () => {
+    const responses = [];
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      responses.push(await request(app)
+        .post('/api/auth/login')
+        .send({ email: 'person@example.com', password: 'wrong-password' }));
+    }
+
+    expect(responses.some((response) => response.status === 429)).toBe(true);
+  });
 });

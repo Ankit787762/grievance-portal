@@ -1,7 +1,8 @@
 const path = require('path');
 const { pool, withTransaction } = require('../../config/db');
 const clock = require('../../core/clock');
-const cloudinary = require('../../config/cloudinary');
+const auditService = require('../audit/audit.service');
+const fileStorage = require('../../config/fileStorage');
 const AppError = require('../../utils/AppError');
 
 async function findAccessibleGrievance(client, id, user) {
@@ -10,7 +11,7 @@ async function findAccessibleGrievance(client, id, user) {
      WHERE g.id = $1 AND (
        ($2 = 'admin')
        OR ($2 = 'officer' AND g.current_officer_id = $3)
-       OR ($2 = 'contractor' AND g.raised_by = $3 AND g.company_id = $4)
+       OR ($2 = 'contractor' AND g.company_id = $4)
      )`,
     [id, user.role, user.id, user.company_id || null]
   );
@@ -41,7 +42,7 @@ async function add(id, files, options, user) {
   const uploaded = [];
   try {
     for (const file of files) {
-      const result = await cloudinary.upload(file, Boolean(options.internal));
+      const result = await fileStorage.upload(file, Boolean(options.internal));
       uploaded.push({
         ...result,
         file_name: path.basename(file.originalname).replace(/[^\w.-]/g, '_'),
@@ -76,11 +77,24 @@ async function add(id, files, options, user) {
           ]
         );
         rows.push(result.rows[0]);
+        await auditService.record(client, {
+          actorId: user.id,
+          entityType: 'attachment',
+          entityId: result.rows[0].id,
+          action: 'create',
+          newValue: {
+            grievance_id: id,
+            file_name: file.file_name,
+            mime_type: file.mime_type,
+            is_internal: Boolean(options.internal),
+          },
+          createdAt,
+        });
       }
       return rows;
     });
   } catch (err) {
-    await Promise.all(uploaded.map((file) => cloudinary.destroy(
+    await Promise.all(uploaded.map((file) => fileStorage.destroy(
       file.public_id,
       file.resource_type,
       Boolean(options.internal)

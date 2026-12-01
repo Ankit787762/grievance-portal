@@ -1,1 +1,1 @@
-// TODO: tests/setup
+jest.setTimeout(30_000);

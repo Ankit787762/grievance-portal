@@ -2,7 +2,7 @@ const usersService = require('./users.service');
 
 async function list(req, res, next) {
   try {
-    const users = await usersService.list(req.query.role);
+    const users = await usersService.list(req.validatedQuery.role);
     res.json({ data: users });
   } catch (err) {
     next(err);
@@ -11,7 +11,7 @@ async function list(req, res, next) {
 
 async function create(req, res, next) {
   try {
-    const user = await usersService.create(req.body);
+    const user = await usersService.create(req.body, req.user.id);
     res.status(201).json({ data: user });
   } catch (err) {
     next(err);
