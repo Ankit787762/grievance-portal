@@ -36,4 +36,46 @@ async function duplicates(req, res, next) {
   }
 }
 
-module.exports = { create, list, get, duplicates };
+async function acknowledge(req, res, next) {
+  try {
+    res.json({ data: await grievancesService.acknowledge(req.params.id, req.user) });
+  } catch (err) { next(err); }
+}
+
+async function requestInfo(req, res, next) {
+  try {
+    res.json({ data: await grievancesService.requestInfo(req.params.id, req.body.message, req.user) });
+  } catch (err) { next(err); }
+}
+
+async function resolve(req, res, next) {
+  try {
+    res.json({ data: await grievancesService.resolve(req.params.id, req.body.reply, req.user) });
+  } catch (err) { next(err); }
+}
+
+async function addNote(req, res, next) {
+  try {
+    res.json({ data: await grievancesService.addNote(req.params.id, req.body.body, req.user) });
+  } catch (err) { next(err); }
+}
+
+async function reply(req, res, next) {
+  try {
+    res.json({ data: await grievancesService.reply(req.params.id, req.body.message, req.user) });
+  } catch (err) { next(err); }
+}
+
+async function accept(req, res, next) {
+  try {
+    res.json({ data: await grievancesService.accept(req.params.id, req.body, req.user) });
+  } catch (err) { next(err); }
+}
+
+async function reopen(req, res, next) {
+  try {
+    res.json({ data: await grievancesService.reopen(req.params.id, req.body.reason, req.user) });
+  } catch (err) { next(err); }
+}
+
+module.exports = { create, list, get, duplicates, acknowledge, requestInfo, resolve, addNote, reply, accept, reopen };

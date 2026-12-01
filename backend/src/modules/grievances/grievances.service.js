@@ -203,4 +203,207 @@ async function duplicates(query, user) {
   });
 }
 
-module.exports = { create, list, get, duplicates };
+async function requireAssignedOfficer(client, id, user) {
+  const result = await client.query(
+    'SELECT * FROM grievances WHERE id = $1 AND current_officer_id = $2',
+    [id, user.id]
+  );
+  if (!result.rows[0]) throw new AppError('Grievance not found or is not assigned to you.', 404);
+  return result.rows[0];
+}
+
+async function acknowledge(id, user) {
+  return withTransaction(async (client) => {
+    const grievance = await requireAssignedOfficer(client, id, user);
+    if (grievance.status !== 'Submitted') throw new AppError('This grievance has already been acknowledged.', 409);
+    const now = await clock.now(client);
+    await client.query(
+      `UPDATE grievances SET status = 'Acknowledged', acknowledged_at = $1, updated_at = $1
+       WHERE id = $2`,
+      [now, id]
+    );
+    await client.query(
+      `INSERT INTO grievance_history
+       (grievance_id, action, from_status, to_status, from_level, to_level, actor_id, detail, created_at)
+       VALUES ($1, 'acknowledged', 'Submitted', 'Acknowledged', $2, $2, $3, 'Acknowledged by Level officer', $4)`,
+      [id, grievance.current_level, user.id, now]
+    );
+    await client.query(
+      `INSERT INTO grievance_messages (grievance_id, sender_id, sender_role, kind, body, created_at)
+       VALUES ($1, $2, 'officer', 'message', 'Acknowledged the grievance and begun review.', $3)`,
+      [id, user.id, now]
+    );
+    return { id, status: 'Acknowledged' };
+  });
+}
+
+async function requestInfo(id, message, user) {
+  const body = typeof message === 'string' ? message.trim() : '';
+  if (!body) throw new AppError('Please write a message first.', 400);
+  return withTransaction(async (client) => {
+    const grievance = await requireAssignedOfficer(client, id, user);
+    if (!['Acknowledged', 'Under review', 'Reopened'].includes(grievance.status)) {
+      throw new AppError('This grievance cannot request contractor information in its current status.', 409);
+    }
+    const now = await clock.now(client);
+    await client.query(
+      `UPDATE grievances
+       SET status = 'Awaiting contractor', paused_at = $1, level_started_at = $1, updated_at = $1
+       WHERE id = $2`,
+      [now, id]
+    );
+    await client.query(
+      `INSERT INTO grievance_messages (grievance_id, sender_id, sender_role, kind, body, created_at)
+       VALUES ($1, $2, 'officer', 'info_request', $3, $4)`,
+      [id, user.id, body, now]
+    );
+    await client.query(
+      `INSERT INTO grievance_history
+       (grievance_id, action, from_status, to_status, from_level, to_level, actor_id, detail, created_at)
+       VALUES ($1, 'requested_info', $2, 'Awaiting contractor', $3, $3, $4, $5, $6)`,
+      [id, grievance.status, grievance.current_level, user.id, body, now]
+    );
+    await client.query(
+      `INSERT INTO grievance_pauses (grievance_id, paused_at) VALUES ($1, $2)`,
+      [id, now]
+    );
+    return { id, status: 'Awaiting contractor' };
+  });
+}
+
+async function resolve(id, reply, user) {
+  const body = typeof reply === 'string' ? reply.trim() : '';
+  if (!body) throw new AppError('Please write a resolution reply first.', 400);
+  return withTransaction(async (client) => {
+    const grievance = await requireAssignedOfficer(client, id, user);
+    if (!['Acknowledged', 'Under review', 'Reopened'].includes(grievance.status)) {
+      throw new AppError('This grievance cannot be resolved in its current status.', 409);
+    }
+    const now = await clock.now(client);
+    await client.query(
+      `UPDATE grievances
+       SET status = 'Resolved', resolution_reply = $1, resolved_at = $2,
+           auto_close_at = (SELECT (day + TIME '18:00') AT TIME ZONE 'Asia/Kolkata'
+             FROM (
+               SELECT day, row_number() OVER (ORDER BY day) AS n
+               FROM (
+                 SELECT d.day::date AS day
+                 FROM generate_series($2::date, $2::date + 30, interval '1 day') d(day)
+                 WHERE EXTRACT(DOW FROM d.day) <> 0
+                   AND NOT (EXTRACT(DOW FROM d.day) = 6 AND ((EXTRACT(DAY FROM d.day)::int - 1) / 7 + 1) IN (2, 4))
+                   AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = d.day)
+               ) work
+             ) counted WHERE n = 11),
+           updated_at = $2
+       WHERE id = $3`,
+      [body, now, id]
+    );
+    await client.query(
+      `INSERT INTO grievance_messages (grievance_id, sender_id, sender_role, kind, body, created_at)
+       VALUES ($1, $2, 'officer', 'resolution', $3, $4)`,
+      [id, user.id, body, now]
+    );
+    await client.query(
+      `INSERT INTO grievance_history
+       (grievance_id, action, from_status, to_status, from_level, to_level, actor_id, detail, created_at)
+       VALUES ($1, 'resolved', $2, 'Resolved', $3, $3, $4, $5, $6)`,
+      [id, grievance.status, grievance.current_level, user.id, body, now]
+    );
+    return { id, status: 'Resolved' };
+  });
+}
+
+async function addNote(id, body, user) {
+  const text = typeof body === 'string' ? body.trim() : '';
+  if (!text) throw new AppError('Please write an internal note first.', 400);
+  return withTransaction(async (client) => {
+    await requireAssignedOfficer(client, id, user);
+    const now = await clock.now(client);
+    const result = await client.query(
+      `INSERT INTO internal_notes (grievance_id, author_id, body, created_at)
+       VALUES ($1, $2, $3, $4) RETURNING *`,
+      [id, user.id, text, now]
+    );
+    return result.rows[0];
+  });
+}
+
+async function requireContractorGrievance(client, id, user) {
+  const result = await client.query(
+    'SELECT * FROM grievances WHERE id = $1 AND raised_by = $2',
+    [id, user.id]
+  );
+  if (!result.rows[0]) throw new AppError('Grievance not found.', 404);
+  return result.rows[0];
+}
+
+async function reply(id, message, user) {
+  const body = typeof message === 'string' ? message.trim() : '';
+  if (!body) throw new AppError('Please write a response first.', 400);
+  return withTransaction(async (client) => {
+    const grievance = await requireContractorGrievance(client, id, user);
+    if (grievance.status !== 'Awaiting contractor') throw new AppError('This grievance is not waiting for your response.', 409);
+    const now = await clock.now(client);
+    await client.query(
+      `UPDATE grievance_pauses SET resumed_at = $1, working_days_paused = 0
+       WHERE grievance_id = $2 AND resumed_at IS NULL`,
+      [now, id]
+    );
+    await client.query(
+      `UPDATE grievances SET status = 'Under review', paused_at = NULL, updated_at = $1 WHERE id = $2`,
+      [now, id]
+    );
+    await client.query(
+      `INSERT INTO grievance_messages (grievance_id, sender_id, sender_role, kind, body, created_at)
+       VALUES ($1, $2, 'contractor', 'reply', $3, $4)`,
+      [id, user.id, body, now]
+    );
+    return { id, status: 'Under review' };
+  });
+}
+
+async function accept(id, input, user) {
+  const rating = Number(input?.rating);
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new AppError('Choose a satisfaction rating from 1 to 5.', 400);
+  return withTransaction(async (client) => {
+    const grievance = await requireContractorGrievance(client, id, user);
+    if (grievance.status !== 'Resolved') throw new AppError('This grievance is not resolved.', 409);
+    const now = await clock.now(client);
+    await client.query(
+      `UPDATE grievances
+       SET status = 'Closed', satisfaction_rating = $1, satisfaction_comment = $2,
+           closed_at = $3, updated_at = $3
+       WHERE id = $4`,
+      [rating, input.comment || null, now, id]
+    );
+    return { id, status: 'Closed' };
+  });
+}
+
+async function reopen(id, reason, user) {
+  const body = typeof reason === 'string' ? reason.trim() : '';
+  if (!body) throw new AppError('Please write a reason for disputing the resolution.', 400);
+  return withTransaction(async (client) => {
+    const grievance = await requireContractorGrievance(client, id, user);
+    if (grievance.status !== 'Resolved') throw new AppError('This grievance is not resolved.', 409);
+    const now = await clock.now(client);
+    await client.query(
+      `UPDATE grievances
+       SET status = 'Reopened', reopen_count = reopen_count + 1, reopened_at = $1,
+           resolved_at = NULL, resolution_reply = NULL, auto_close_at = NULL, updated_at = $1
+       WHERE id = $2`,
+      [now, id]
+    );
+    await client.query(
+      `INSERT INTO grievance_messages (grievance_id, sender_id, sender_role, kind, body, created_at)
+       VALUES ($1, $2, 'contractor', 'dispute', $3, $4)`,
+      [id, user.id, body, now]
+    );
+    return { id, status: 'Reopened' };
+  });
+}
+
+module.exports = {
+  create, list, get, duplicates, acknowledge, requestInfo, resolve, addNote,
+  reply, accept, reopen,
+};
