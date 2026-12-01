@@ -1,6 +1,7 @@
 const { pool, withTransaction } = require('../../config/db');
 const clock = require('../../core/clock');
 const slaPolicy = require('../../core/slaPolicy');
+const workingDays = require('../../core/workingDays');
 const AppError = require('../../utils/AppError');
 const duplicateService = require('./duplicate.service');
 
@@ -8,6 +9,44 @@ function accessClause(roleParameter, companyParameter, userParameter) {
   return `($${roleParameter} = 'admin'
     OR ($${roleParameter} = 'contractor' AND g.company_id = $${companyParameter})
     OR ($${roleParameter} = 'officer' AND g.current_officer_id = $${userParameter}))`;
+}
+
+async function recordStatusChange(client, grievance, status, userId, now) {
+  await client.query(
+    `INSERT INTO audit_log
+     (actor_id, entity_type, entity_id, action, field, old_value, new_value, created_at)
+     VALUES ($1, 'grievance', $2, 'update', 'status', $3::jsonb, $4::jsonb, $5)`,
+    [
+      userId,
+      grievance.id,
+      JSON.stringify({ status: grievance.status }),
+      JSON.stringify({ status }),
+      now,
+    ]
+  );
+}
+
+async function notifyParties(client, grievance, actorId, event, status, now) {
+  const recipients = [...new Set([grievance.raised_by, grievance.current_officer_id])]
+    .filter((recipientId) => recipientId && recipientId !== actorId);
+  for (const recipientId of recipients) {
+    for (const channel of ['in_app', 'email']) {
+      await client.query(
+        `INSERT INTO notifications_outbox
+         (user_id, grievance_id, channel, event, subject, body, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          recipientId,
+          grievance.id,
+          channel,
+          event,
+          `Grievance ${grievance.grievance_no}: ${status}`,
+          `${grievance.grievance_no} is now ${status}.`,
+          now,
+        ]
+      );
+    }
+  }
 }
 
 async function create(input, user) {
@@ -162,7 +201,7 @@ async function get(id, user) {
       [id]
     ),
     pool.query(
-      `SELECT id, file_name, mime_type, size_bytes, url, is_internal, created_at
+      `SELECT id, file_name, mime_type, size_bytes, is_internal, created_at
        FROM attachments
        WHERE grievance_id = $1 AND ($2::boolean OR is_internal = FALSE)
        ORDER BY created_at`,
@@ -205,7 +244,7 @@ async function duplicates(query, user) {
 
 async function requireAssignedOfficer(client, id, user) {
   const result = await client.query(
-    'SELECT * FROM grievances WHERE id = $1 AND current_officer_id = $2',
+    'SELECT * FROM grievances WHERE id = $1 AND current_officer_id = $2 FOR UPDATE',
     [id, user.id]
   );
   if (!result.rows[0]) throw new AppError('Grievance not found or is not assigned to you.', 404);
@@ -228,12 +267,15 @@ async function acknowledge(id, user) {
        VALUES ($1, 'acknowledged', 'Submitted', 'Acknowledged', $2, $2, $3, 'Acknowledged by Level officer', $4)`,
       [id, grievance.current_level, user.id, now]
     );
-    await client.query(
+    const message = await client.query(
       `INSERT INTO grievance_messages (grievance_id, sender_id, sender_role, kind, body, created_at)
-       VALUES ($1, $2, 'officer', 'message', 'Acknowledged the grievance and begun review.', $3)`,
+       VALUES ($1, $2, 'officer', 'message', 'Acknowledged the grievance and begun review.', $3)
+       RETURNING id`,
       [id, user.id, now]
     );
-    return { id, status: 'Acknowledged' };
+    await recordStatusChange(client, grievance, 'Acknowledged', user.id, now);
+    await notifyParties(client, grievance, user.id, 'acknowledged', 'Acknowledged', now);
+    return { id, status: 'Acknowledged', message_id: message.rows[0].id };
   });
 }
 
@@ -248,13 +290,13 @@ async function requestInfo(id, message, user) {
     const now = await clock.now(client);
     await client.query(
       `UPDATE grievances
-       SET status = 'Awaiting contractor', paused_at = $1, level_started_at = $1, updated_at = $1
+       SET status = 'Awaiting contractor', paused_at = $1, updated_at = $1
        WHERE id = $2`,
       [now, id]
     );
-    await client.query(
+    const messageResult = await client.query(
       `INSERT INTO grievance_messages (grievance_id, sender_id, sender_role, kind, body, created_at)
-       VALUES ($1, $2, 'officer', 'info_request', $3, $4)`,
+       VALUES ($1, $2, 'officer', 'info_request', $3, $4) RETURNING id`,
       [id, user.id, body, now]
     );
     await client.query(
@@ -267,7 +309,9 @@ async function requestInfo(id, message, user) {
       `INSERT INTO grievance_pauses (grievance_id, paused_at) VALUES ($1, $2)`,
       [id, now]
     );
-    return { id, status: 'Awaiting contractor' };
+    await recordStatusChange(client, grievance, 'Awaiting contractor', user.id, now);
+    await notifyParties(client, grievance, user.id, 'information_requested', 'Awaiting contractor', now);
+    return { id, status: 'Awaiting contractor', message_id: messageResult.rows[0].id };
   });
 }
 
@@ -280,27 +324,18 @@ async function resolve(id, reply, user) {
       throw new AppError('This grievance cannot be resolved in its current status.', 409);
     }
     const now = await clock.now(client);
+    const autoCloseAt = await workingDays.addWorkingDays(client, now, 10);
     await client.query(
       `UPDATE grievances
        SET status = 'Resolved', resolution_reply = $1, resolved_at = $2,
-           auto_close_at = (SELECT (day + TIME '18:00') AT TIME ZONE 'Asia/Kolkata'
-             FROM (
-               SELECT day, row_number() OVER (ORDER BY day) AS n
-               FROM (
-                 SELECT d.day::date AS day
-                 FROM generate_series($2::date, $2::date + 30, interval '1 day') d(day)
-                 WHERE EXTRACT(DOW FROM d.day) <> 0
-                   AND NOT (EXTRACT(DOW FROM d.day) = 6 AND ((EXTRACT(DAY FROM d.day)::int - 1) / 7 + 1) IN (2, 4))
-                   AND NOT EXISTS (SELECT 1 FROM holidays h WHERE h.holiday_date = d.day)
-               ) work
-             ) counted WHERE n = 11),
+           auto_close_at = $3,
            updated_at = $2
-       WHERE id = $3`,
-      [body, now, id]
+       WHERE id = $4`,
+      [body, now, autoCloseAt, id]
     );
-    await client.query(
+    const messageResult = await client.query(
       `INSERT INTO grievance_messages (grievance_id, sender_id, sender_role, kind, body, created_at)
-       VALUES ($1, $2, 'officer', 'resolution', $3, $4)`,
+       VALUES ($1, $2, 'officer', 'resolution', $3, $4) RETURNING id`,
       [id, user.id, body, now]
     );
     await client.query(
@@ -309,7 +344,9 @@ async function resolve(id, reply, user) {
        VALUES ($1, 'resolved', $2, 'Resolved', $3, $3, $4, $5, $6)`,
       [id, grievance.status, grievance.current_level, user.id, body, now]
     );
-    return { id, status: 'Resolved' };
+    await recordStatusChange(client, grievance, 'Resolved', user.id, now);
+    await notifyParties(client, grievance, user.id, 'resolved', 'Resolved', now);
+    return { id, status: 'Resolved', message_id: messageResult.rows[0].id };
   });
 }
 
@@ -330,7 +367,7 @@ async function addNote(id, body, user) {
 
 async function requireContractorGrievance(client, id, user) {
   const result = await client.query(
-    'SELECT * FROM grievances WHERE id = $1 AND raised_by = $2',
+    'SELECT * FROM grievances WHERE id = $1 AND raised_by = $2 FOR UPDATE',
     [id, user.id]
   );
   if (!result.rows[0]) throw new AppError('Grievance not found.', 404);
@@ -342,23 +379,44 @@ async function reply(id, message, user) {
   if (!body) throw new AppError('Please write a response first.', 400);
   return withTransaction(async (client) => {
     const grievance = await requireContractorGrievance(client, id, user);
-    if (grievance.status !== 'Awaiting contractor') throw new AppError('This grievance is not waiting for your response.', 409);
+    if (grievance.status !== 'Awaiting contractor') {
+      throw new AppError(`This grievance is currently "${grievance.status}" and is not waiting for your response. Refresh the page to see the latest status.`, 409);
+    }
     const now = await clock.now(client);
+    const pauseResult = await client.query(
+      `SELECT id, paused_at FROM grievance_pauses
+       WHERE grievance_id = $1 AND resumed_at IS NULL FOR UPDATE`,
+      [id]
+    );
+    const pause = pauseResult.rows[0];
+    if (!pause) throw new AppError('No active contractor-response pause was found.', 409);
+    const pausedDays = await workingDays.countWorkingDays(client, pause.paused_at, now);
+    const currentDeadline = await workingDays.addWorkingDays(client, grievance.current_deadline, pausedDays);
     await client.query(
-      `UPDATE grievance_pauses SET resumed_at = $1, working_days_paused = 0
-       WHERE grievance_id = $2 AND resumed_at IS NULL`,
-      [now, id]
+      `UPDATE grievance_pauses SET resumed_at = $1, working_days_paused = $2 WHERE id = $3`,
+      [now, pausedDays, pause.id]
     );
     await client.query(
-      `UPDATE grievances SET status = 'Under review', paused_at = NULL, updated_at = $1 WHERE id = $2`,
-      [now, id]
+      `UPDATE grievances
+       SET status = 'Under review', paused_at = NULL, current_deadline = $2,
+           paused_working_days = paused_working_days + $3, updated_at = $1
+       WHERE id = $4`,
+      [now, currentDeadline, pausedDays, id]
     );
-    await client.query(
+    const messageResult = await client.query(
       `INSERT INTO grievance_messages (grievance_id, sender_id, sender_role, kind, body, created_at)
-       VALUES ($1, $2, 'contractor', 'reply', $3, $4)`,
+       VALUES ($1, $2, 'contractor', 'reply', $3, $4) RETURNING id`,
       [id, user.id, body, now]
     );
-    return { id, status: 'Under review' };
+    await client.query(
+      `INSERT INTO grievance_history
+       (grievance_id, action, from_status, to_status, from_level, to_level, actor_id, detail, created_at)
+       VALUES ($1, 'contractor_replied', 'Awaiting contractor', 'Under review', $2, $2, $3, $4, $5)`,
+      [id, grievance.current_level, user.id, body, now]
+    );
+    await recordStatusChange(client, grievance, 'Under review', user.id, now);
+    await notifyParties(client, grievance, user.id, 'contractor_replied', 'Under review', now);
+    return { id, status: 'Under review', message_id: messageResult.rows[0].id };
   });
 }
 
@@ -376,6 +434,14 @@ async function accept(id, input, user) {
        WHERE id = $4`,
       [rating, input.comment || null, now, id]
     );
+    await client.query(
+      `INSERT INTO grievance_history
+       (grievance_id, action, from_status, to_status, from_level, to_level, actor_id, detail, created_at)
+       VALUES ($1, 'accepted', 'Resolved', 'Closed', $2, $2, $3, $4, $5)`,
+      [id, grievance.current_level, user.id, `Accepted with satisfaction rating ${rating}`, now]
+    );
+    await recordStatusChange(client, grievance, 'Closed', user.id, now);
+    await notifyParties(client, grievance, user.id, 'accepted', 'Closed', now);
     return { id, status: 'Closed' };
   });
 }
@@ -387,19 +453,33 @@ async function reopen(id, reason, user) {
     const grievance = await requireContractorGrievance(client, id, user);
     if (grievance.status !== 'Resolved') throw new AppError('This grievance is not resolved.', 409);
     const now = await clock.now(client);
+    if (grievance.auto_close_at && now > grievance.auto_close_at) {
+      throw new AppError('The dispute period for this resolution has expired.', 409);
+    }
+    const deadlines = await slaPolicy.deadlines(client, now, grievance.current_level);
     await client.query(
       `UPDATE grievances
        SET status = 'Reopened', reopen_count = reopen_count + 1, reopened_at = $1,
-           resolved_at = NULL, resolution_reply = NULL, auto_close_at = NULL, updated_at = $1
-       WHERE id = $2`,
-      [now, id]
+           resolved_at = NULL, resolution_reply = NULL, auto_close_at = NULL,
+           ack_due_at = NULL, level_started_at = $2, original_deadline = $3, current_deadline = $3,
+           updated_at = $1
+       WHERE id = $4`,
+      [now, deadlines.sla_start_at, deadlines.current_deadline, id]
     );
-    await client.query(
+    const messageResult = await client.query(
       `INSERT INTO grievance_messages (grievance_id, sender_id, sender_role, kind, body, created_at)
-       VALUES ($1, $2, 'contractor', 'dispute', $3, $4)`,
+       VALUES ($1, $2, 'contractor', 'dispute', $3, $4) RETURNING id`,
       [id, user.id, body, now]
     );
-    return { id, status: 'Reopened' };
+    await client.query(
+      `INSERT INTO grievance_history
+       (grievance_id, action, from_status, to_status, from_level, to_level, actor_id, detail, created_at)
+       VALUES ($1, 'reopened', 'Resolved', 'Reopened', $2, $2, $3, $4, $5)`,
+      [id, grievance.current_level, user.id, body, now]
+    );
+    await recordStatusChange(client, grievance, 'Reopened', user.id, now);
+    await notifyParties(client, grievance, user.id, 'reopened', 'Reopened', now);
+    return { id, status: 'Reopened', message_id: messageResult.rows[0].id };
   });
 }
 

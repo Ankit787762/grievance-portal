@@ -1,10 +1,20 @@
+import { useState } from 'react';
 import { api } from '../api';
 import { Btn, Card, Empty, Err, fmt, useLoad } from '../ui';
 import { Link } from 'react-router-dom';
 export default function Notifications() {
   const { data, loading, error, reload } = useLoad(() => api('/notifications'));
+  const [actionError, setActionError] = useState('');
   const rows = data?.items || data || [];
-  const read = async (id) => { await api(`/notifications/${id}/read`, { method: 'POST' }).catch(() => {}); reload(); };
+  const read = async (id) => {
+    setActionError('');
+    try {
+      await api(`/notifications/${id}/read`, { method: 'POST' });
+      reload();
+    } catch (e) {
+      setActionError(e.message);
+    }
+  };
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
@@ -13,6 +23,7 @@ export default function Notifications() {
         <p className="mt-1 text-sm text-slate-600">Status changes and escalations for grievances assigned to you or your company.</p>
       </div>
       <Err e={error} />
+      <Err e={actionError} />
       <Card>{loading ? <Empty>Loading…</Empty> : !rows.length ? <Empty>You're all caught up.</Empty> : (
         <ul className="divide-y divide-slate-100">{rows.map((n) => (
           <li key={n.id} className={`flex gap-4 py-4 ${n.is_read ? 'opacity-60' : ''}`}>

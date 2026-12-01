@@ -7,27 +7,40 @@ export default function NewGrievance() {
   const { data: packages, loading: packagesLoading, error: packagesError } = useLoad(() => api('/packages'));
   const [f, setF] = useState({ package_id: '', category: 'payment_delay', subject: '', description: '', amount_involved: '', related_ref: '' });
   const [files, setFiles] = useState([]);
-  const [dups, setDups] = useState([]); const [linkTo, setLinkTo] = useState(null);
+  const [dups, setDups] = useState([]); const [dupsError, setDupsError] = useState(''); const [linkTo, setLinkTo] = useState(null);
   const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
 
   useEffect(() => {
-    if (!f.package_id || f.subject.trim().length < 4) { setDups([]); return; }
+    if (!f.package_id || f.subject.trim().length < 4) { setDups([]); setDupsError(''); return; }
     const t = setTimeout(() => {
       const q = new URLSearchParams({ package_id: f.package_id, category: f.category, subject: f.subject });
-      api('/grievances/duplicates?' + q).then((r) => setDups(r.items || r || [])).catch(() => setDups([]));
+      api('/grievances/duplicates?' + q)
+        .then((r) => { setDups(r.items || r || []); setDupsError(''); })
+        .catch((e) => { setDups([]); setDupsError(`Could not check for similar grievances: ${e.message}`); });
     }, 500);
     return () => clearTimeout(t);
   }, [f.package_id, f.category, f.subject]);
 
   const submit = async (e) => {
     e.preventDefault(); setBusy(true); setErr('');
+    let created;
     try {
       const body = { ...f, amount_involved: f.amount_involved ? Number(f.amount_involved) : null, related_ref: f.related_ref || null, duplicate_of: linkTo };
-      const g = await api('/grievances', { method: 'POST', body });
-      if (files.length) { const fd = new FormData(); files.forEach((x) => fd.append('files', x)); await api(`/grievances/${g.id}/attachments`, { method: 'POST', form: fd }); }
-      nav(`/grievances/${g.id}`);
-    } catch (x) { setErr(x.message); setBusy(false); }
+      created = await api('/grievances', { method: 'POST', body });
+      if (files.length) {
+        const fd = new FormData(); files.forEach((x) => fd.append('files', x));
+        await api(`/grievances/${created.id}/attachments`, { method: 'POST', form: fd });
+      }
+      nav(`/grievances/${created.id}`);
+    } catch (x) {
+      if (created) {
+        nav(`/grievances/${created.id}`, { state: { notice: `Grievance submitted, but attachments failed to upload: ${x.message}` } });
+      } else {
+        setErr(x.message);
+        setBusy(false);
+      }
+    }
   };
   return (
     <div className="max-w-4xl mx-auto space-y-6">
@@ -84,6 +97,7 @@ export default function NewGrievance() {
               <h3 className="text-sm font-semibold text-slate-900">Describe the issue</h3>
               <div className="mt-4 space-y-4">
                 <Field label="Subject"><input required className={inputCls} placeholder="Briefly summarize the grievance" value={f.subject} onChange={set('subject')} /></Field>
+                <Err e={dupsError} />
                 {dups.length > 0 && (
                   <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
                     <p className="font-semibold text-amber-900">Similar grievances raised in the last 30 days</p>

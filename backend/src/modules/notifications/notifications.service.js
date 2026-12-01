@@ -5,7 +5,7 @@ async function list(userId) {
   const result = await pool.query(
     `SELECT id, grievance_id, channel, event, subject, body, is_read, created_at
      FROM notifications_outbox
-     WHERE user_id = $1
+     WHERE user_id = $1 AND channel = 'in_app'
      ORDER BY created_at DESC
      LIMIT 100`,
     [userId]

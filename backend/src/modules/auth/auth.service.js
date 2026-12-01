@@ -50,7 +50,7 @@ async function login({ email, password, role }) {
   if (!jwtSecret) throw new Error('JWT_SECRET is not configured');
 
   const result = await pool.query(
-    `SELECT id, name, email, password_hash, role, company_id
+    `SELECT id, name, email, password_hash, role, level, company_id
      FROM users
      WHERE email = $1 AND is_active = TRUE`,
     [email]

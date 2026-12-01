@@ -11,17 +11,32 @@ export async function api(path, { method = 'GET', body, form } = {}) {
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/auth')) { token.set(null); window.location.href = '/login'; }
-    throw new Error(data?.error?.message || data?.message || data?.error || res.statusText);
+    const error = new Error(data?.error?.message || data?.message || data?.error || res.statusText);
+    error.status = res.status;
+    throw error;
   }
   return data?.data ?? data;
 }
 
+export async function fileBlob(path) {
+  const headers = {};
+  if (token.get()) headers.Authorization = 'Bearer ' + token.get();
+  const res = await fetch(BASE + path, { headers });
+  if (!res.ok) {
+    if (res.status === 401) { token.set(null); window.location.href = '/login'; }
+    const data = await res.json().catch(() => null);
+    const error = new Error(data?.error?.message || data?.message || data?.error || `File request failed (${res.status})`);
+    error.status = res.status;
+    throw error;
+  }
+  return res.blob();
+}
+
 export async function download(path, filename) {
   try {
-    const res = await fetch(BASE + path, { headers: { Authorization: 'Bearer ' + token.get() } });
-    if (!res.ok) throw new Error('Download failed (' + res.status + ')');
-    const url = URL.createObjectURL(await res.blob());
+    const url = URL.createObjectURL(await fileBlob(path));
     const a = Object.assign(document.createElement('a'), { href: url, download: filename });
-    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    document.body.appendChild(a); a.click(); a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (e) { alert(e.message); }
 }

@@ -1,1 +1,3 @@
-// TODO: src/jobs/escalation.worker
+const escalationService = require('../core/escalation.service');
+
+module.exports = { processDue: escalationService.processDue };
