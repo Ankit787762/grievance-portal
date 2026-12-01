@@ -25,6 +25,12 @@ function Deadline({ g }) {
   const breached = g.status === 'Breached';
   return (
     <div className="space-y-3">
+      {g.current_level === 1 && g.status === 'Submitted' && g.ack_due_at && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
+          <p className="text-xs font-medium text-amber-800">Level 1 acknowledgement due</p>
+          <p className="mt-1 font-semibold text-amber-950">{fmt(g.ack_due_at)}</p>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-2 text-sm">
         <div className="rounded-xl border border-slate-100 bg-slate-50 p-3">
           <p className="text-xs font-medium text-slate-500">Original SLA deadline</p>
