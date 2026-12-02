@@ -54,6 +54,11 @@ jest.mock('../../src/modules/attachments/attachments.service', () => ({
   getDownload: jest.fn(),
 }));
 
+jest.mock('../../src/config/fileStorage', () => ({
+  mode: 'cloudinary',
+  streamLocal: jest.fn(),
+}));
+
 const request = require('supertest');
 const app = require('../../src/app');
 const grievancesService = require('../../src/modules/grievances/grievances.service');

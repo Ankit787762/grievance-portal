@@ -4,6 +4,64 @@ A grievance-tracking portal for road-project contractors and client officers. It
 
 ## Run locally
 
+### Recommended Docker setup
+
+Requirements: Docker Desktop.
+
+```powershell
+docker compose up --build
+```
+
+This starts local PostgreSQL, migrations, the initial admin bootstrap, demo-data seeding,
+the Express API, the automatic escalation/closure worker, and the frontend. The seed
+creates a sample contractor/company, Level 1–3 officers, package `DEMO-01`, and routing
+for every grievance category. Seeded demo accounts are refreshed from the demo password
+variables whenever the seed runs. PostgreSQL and uploaded files use Docker volumes and
+remain available after container restarts.
+
+- Frontend: http://localhost:5173
+- Backend API: http://localhost:5000/api
+- Backend health: http://localhost:5000/health
+
+The Docker setup intentionally uses local PostgreSQL and local private attachment storage.
+It does not require Neon or Cloudinary credentials. Docker overrides `DATABASE_URL`,
+`TEST_DATABASE_URL`, `STORAGE_MODE`, and `LOCAL_STORAGE_DIR`.
+The local Docker frontend build enables the Test clock tab; the backend still restricts
+Test clock API access to authenticated admins in development mode.
+
+The demo accounts are `contractor.demo@example.test` and
+`officer.l1@example.test` / `officer.l2@example.test` / `officer.l3@example.test`.
+Their default passwords are in the root `.env.example`. These credentials are for local
+demo use only; set your own values before exposing a deployment.
+
+For custom bootstrap credentials or a custom JWT secret, copy the root `.env.example`
+to `.env` and change its values before startup:
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build
+```
+
+If the Docker database already has an admin account and you later change the bootstrap
+credentials in the root `.env`, apply them to that existing account without resetting
+the database:
+
+```powershell
+docker compose run --build --rm bootstrap npm run admin:update
+```
+
+Start again with:
+
+```powershell
+docker compose up
+```
+
+Remove the Docker data volumes for a completely fresh local database:
+
+```powershell
+docker compose down -v
+```
+
 Requirements: Node.js, npm, and PostgreSQL. Create a regular application database and a separate test database whose name ends with `_test`. Do not point integration tests at a production or remote database: the test helper migrates and truncates its configured test database.
 
 Configure `backend/.env` with local values:

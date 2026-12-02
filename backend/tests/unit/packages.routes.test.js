@@ -37,6 +37,9 @@ describe('/api/packages', () => {
 
     expect(response.status).toBe(201);
     expect(response.body.data).toEqual(packageRecord);
-    expect(packagesService.create).toHaveBeenCalledWith({ code: 'PKG-1', name: 'Road project' });
+    expect(packagesService.create).toHaveBeenCalledWith(
+      { code: 'PKG-1', name: 'Road project' },
+      'admin-id'
+    );
   });
 });

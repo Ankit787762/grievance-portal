@@ -140,8 +140,9 @@ function Leaves() {
 
 export default function Admin() {
   const [tab, setTab] = useState('users');
+  const showTestClock = import.meta.env.DEV || import.meta.env.VITE_ENABLE_TEST_CLOCK === 'true';
   const tabs = {
-    ...(import.meta.env.DEV ? { clock: ['Test clock', TestClock] } : {}),
+    ...(showTestClock ? { clock: ['Test clock', TestClock] } : {}),
     holidays: ['Holidays', Holidays],
     routing: ['Routing', Routing],
     users: ['Users', Users],

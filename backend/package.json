@@ -8,6 +8,8 @@
     "worker": "node src/worker.js",
     "migrate": "node db/migrate.js",
     "bootstrap:admin": "node scripts/bootstrapAdmin.js",
+    "admin:update": "node scripts/updateAdmin.js",
+    "seed:demo": "node scripts/seedDemo.js",
     "test": "jest --runInBand",
     "test:integration": "jest --runInBand tests/unit/slaPolicy.test.js tests/integration"
   },

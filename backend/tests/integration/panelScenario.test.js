@@ -76,10 +76,12 @@ describe('assignment panel SLA and escalation scenario', () => {
     expect(deadlines.rows[0].ack_due_at.toISOString()).toBe('2026-12-16T12:30:00.000Z');
     expect(deadlines.rows[0].original_deadline.toISOString()).toBe('2026-12-22T12:30:00.000Z');
 
+    const levelOneOfficer = { id: officers[0], role: 'officer' };
+    await grievancesService.acknowledge(grievance.id, levelOneOfficer);
     await grievancesService.requestInfo(
       grievance.id,
       'Please attach the bill copy.',
-      { id: officers[0], role: 'officer' }
+      levelOneOfficer
     );
     await testClockService.update(
       { set_to: '2026-12-16T17:00:00+05:30' },

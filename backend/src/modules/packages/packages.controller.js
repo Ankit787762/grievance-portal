@@ -11,7 +11,7 @@ async function list(req, res, next) {
 
 async function create(req, res, next) {
   try {
-    const packageRecord = await packagesService.create(req.body);
+    const packageRecord = await packagesService.create(req.body, req.user.id);
     res.status(201).json({ data: packageRecord });
   } catch (err) {
     next(err);

@@ -11,8 +11,8 @@ async function countWorkingDays(client, startExclusive, endInclusive) {
   const result = await client.query(
     `SELECT COUNT(*)::int AS days
      FROM generate_series(
-       ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date + 1,
-       ($2::timestamptz AT TIME ZONE 'Asia/Kolkata')::date,
+       (($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date + 1)::timestamp,
+       (($2::timestamptz AT TIME ZONE 'Asia/Kolkata')::date)::timestamp,
        interval '1 day'
      ) AS dates(day)
      WHERE ${workdayPredicate}`,
@@ -28,10 +28,10 @@ async function addWorkingDays(client, startAt, days) {
   if (days === 0) return startAt;
 
   const result = await client.query(
-    `SELECT (dates.day + TIME '18:00') AT TIME ZONE 'Asia/Kolkata' AS deadline
+    `SELECT (dates.day::date + TIME '18:00') AT TIME ZONE 'Asia/Kolkata' AS deadline
      FROM generate_series(
-       ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date + 1,
-       ($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date + 370,
+       (($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date + 1)::timestamp,
+       (($1::timestamptz AT TIME ZONE 'Asia/Kolkata')::date + 370)::timestamp,
        interval '1 day'
      ) AS dates(day)
      WHERE ${workdayPredicate}

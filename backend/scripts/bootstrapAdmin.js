@@ -10,6 +10,12 @@ const schema = z.object({
 });
 
 async function bootstrapAdmin() {
+  const existingAdmin = await pool.query("SELECT id FROM users WHERE role = 'admin' LIMIT 1");
+  if (existingAdmin.rows[0]) {
+    console.log('An admin account already exists; bootstrap was skipped.');
+    return;
+  }
+
   const parsed = schema.safeParse(process.env);
   if (!parsed.success) {
     throw new Error('Set BOOTSTRAP_ADMIN_NAME, BOOTSTRAP_ADMIN_EMAIL, and a 12+ character BOOTSTRAP_ADMIN_PASSWORD before bootstrapping.');
