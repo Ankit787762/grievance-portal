@@ -1,15 +1,16 @@
 # Grievance Portal - Backend
 
-Stack: Node.js, Express, PostgreSQL, Zod, JWT + bcrypt, Cloudinary, Jest + Supertest.
+Stack: Node.js, Express, PostgreSQL, Prisma ORM, Zod, JWT + bcrypt, Cloudinary, Jest + Supertest.
 
 ## Setup
 1. `npm install`
-2. Create `.env` with your PostgreSQL and JWT settings. For Cloudinary uploads, also set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`; set `STORAGE_MODE=local` and `LOCAL_STORAGE_DIR` to use private local file storage instead.
-3. `npm run migrate` (creates a sample package only if the package table is empty; admins can add real project packages under Admin → Packages)
-4. Set `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMAIL`, and a strong `BOOTSTRAP_ADMIN_PASSWORD` (12+ characters) in `.env`, then run `npm run bootstrap:admin` once.
-5. `npm run dev` (expect: Postgres connected, Server running)
-6. In a separate terminal/process, run `npm run worker` to enable SLA escalation and automatic closure. Set `WORKER_INTERVAL_MS` to change the polling interval; `ENABLE_WORKERS=false` disables the worker process.
-7. `npm test`
+2. `npm run prisma:generate`
+3. Create `.env` with your PostgreSQL and JWT settings. For Cloudinary uploads, also set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`; set `STORAGE_MODE=local` and `LOCAL_STORAGE_DIR` to use private local file storage instead.
+4. `npm run migrate` (creates a sample package only if the package table is empty; admins can add real project packages under Admin → Packages)
+5. Set `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMAIL`, and a strong `BOOTSTRAP_ADMIN_PASSWORD` (12+ characters) in `.env`, then run `npm run bootstrap:admin` once.
+6. `npm run dev` (expect: Postgres connected, Server running)
+7. In a separate terminal/process, run `npm run worker` to enable SLA escalation and automatic closure. Set `WORKER_INTERVAL_MS` to change the polling interval; `ENABLE_WORKERS=false` disables the worker process.
+8. `npm test`
 
 ## Local development
 Create `backend/.env` with the local PostgreSQL connection string, a unique `JWT_SECRET`, and `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMAIL`, and `BOOTSTRAP_ADMIN_PASSWORD`. Set `STORAGE_MODE=local` and `LOCAL_STORAGE_DIR=./uploads` to store private attachments locally.

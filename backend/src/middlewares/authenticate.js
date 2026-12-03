@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const { pool } = require('../config/db');
+const { prisma, pool } = require('../config/db');
 const AppError = require('../utils/AppError');
 
 module.exports = async function authenticate(req, res, next) {
@@ -19,6 +19,27 @@ module.exports = async function authenticate(req, res, next) {
   if (!claims.sub) return next(new AppError('Authentication required.', 401));
 
   try {
+    if (prisma) {
+      const user = await prisma.user.findFirst({
+        where: { id: claims.sub, isActive: true },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          level: true,
+          companyId: true,
+          company: { select: { name: true } },
+        },
+      });
+      if (!user) return next(new AppError('Authentication required.', 401));
+      req.user = {
+        ...user,
+        company_id: user.companyId,
+        company_name: user.company?.name || null,
+      };
+      return next();
+    }
     const result = await pool.query(
       `SELECT u.id, u.name, u.email, u.role, u.level, u.company_id, c.name AS company_name
        FROM users u

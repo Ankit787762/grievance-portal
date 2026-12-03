@@ -3,10 +3,15 @@
   "version": "1.0.0",
   "main": "src/server.js",
   "scripts": {
+    "postinstall": "prisma generate",
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "worker": "node src/worker.js",
     "migrate": "node db/migrate.js",
+    "prisma:generate": "prisma generate",
+    "prisma:studio": "prisma studio",
+    "db:push": "prisma db push",
+    "db:migrate": "prisma migrate deploy",
     "bootstrap:admin": "node scripts/bootstrapAdmin.js",
     "admin:update": "node scripts/updateAdmin.js",
     "seed:demo": "node scripts/seedDemo.js",
@@ -20,6 +25,7 @@
     ]
   },
   "dependencies": {
+    "@prisma/client": "6.16.2",
     "bcrypt": "^5.1.1",
     "cloudinary": "^2.4.0",
     "cors": "^2.8.5",
@@ -30,12 +36,12 @@
     "jsonwebtoken": "^9.0.2",
     "multer": "^1.4.5-lts.1",
     "pdfkit": "^0.21.0",
-    "pg": "^8.12.0",
     "zod": "^3.23.8"
   },
   "devDependencies": {
     "jest": "^29.7.0",
     "nodemon": "^3.1.4",
+    "prisma": "6.16.2",
     "supertest": "^7.0.0"
   }
 }

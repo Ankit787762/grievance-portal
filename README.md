@@ -84,10 +84,14 @@ In the `backend` directory:
 
 ```powershell
 npm install
+npm run prisma:generate
 npm run migrate
 npm run bootstrap:admin
 npm run dev
 ```
+
+The database client is powered by Prisma ORM. Use `npm run db:push` for local
+schema prototyping or `npm run db:migrate` to deploy Prisma migrations.
 
 In a second backend terminal, start the durable background worker:
 

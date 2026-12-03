@@ -1,0 +1,309 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Company {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String   @unique
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  users       User[]
+  grievances  Grievance[]
+  @@map("companies")
+}
+
+model Package {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code      String   @unique
+  name      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  routingRules RoutingRule[]
+  grievances   Grievance[]
+  @@map("packages")
+}
+
+model User {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name         String
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  role         String
+  level        Int?     @db.SmallInt
+  companyId    String?  @map("company_id") @db.Uuid
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  company Company? @relation(fields: [companyId], references: [id])
+  routingRules RoutingRule[] @relation("RoutingOfficer")
+  leavesAsUser UserLeave[] @relation("LeaveUser")
+  leavesAsAlternate UserLeave[] @relation("LeaveAlternate")
+  testClockUpdates TestClock[]
+  raisedGrievances Grievance[] @relation("RaisedBy")
+  l1Grievances Grievance[] @relation("OfficerL1")
+  l2Grievances Grievance[] @relation("OfficerL2")
+  l3Grievances Grievance[] @relation("OfficerL3")
+  currentGrievances Grievance[] @relation("CurrentOfficer")
+  escalationsFrom GrievanceEscalation[] @relation("EscalationFrom")
+  escalationsTo GrievanceEscalation[] @relation("EscalationTo")
+  messages GrievanceMessage[]
+  notes InternalNote[]
+  attachments Attachment[]
+  historyActions GrievanceHistory[] @relation("HistoryActor")
+  historyFrom GrievanceHistory[] @relation("HistoryFromOfficer")
+  historyTo GrievanceHistory[] @relation("HistoryToOfficer")
+  notifications Notification[]
+  auditLogs AuditLog[]
+
+  @@index([companyId], map: "idx_users_company")
+  @@map("users")
+}
+
+model RoutingRule {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  category   String
+  packageId  String   @map("package_id") @db.Uuid
+  level      Int      @db.SmallInt
+  officerId  String   @map("officer_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  package Package @relation(fields: [packageId], references: [id])
+  officer User @relation("RoutingOfficer", fields: [officerId], references: [id])
+  @@unique([category, packageId, level])
+  @@map("routing_rules")
+}
+
+model Holiday {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  holidayDate DateTime @unique @map("holiday_date") @db.Date
+  name        String
+  @@map("holidays")
+}
+
+model UserLeave {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  alternateId String   @map("alternate_id") @db.Uuid
+  startDate   DateTime @map("start_date") @db.Date
+  endDate     DateTime @map("end_date") @db.Date
+
+  user      User @relation("LeaveUser", fields: [userId], references: [id])
+  alternate User @relation("LeaveAlternate", fields: [alternateId], references: [id])
+  @@index([userId, startDate, endDate], map: "idx_leaves_user_dates")
+  @@map("user_leaves")
+}
+
+model TestClock {
+  id        Int      @id @default(1) @db.SmallInt
+  offsetMs  BigInt   @default(0) @map("offset_ms")
+  updatedBy String?  @map("updated_by") @db.Uuid
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  updater User? @relation(fields: [updatedBy], references: [id])
+  @@map("test_clock")
+}
+
+model Grievance {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  grievanceNo        String    @unique @default(dbgenerated("('GRV-' || to_char(now(), 'YYYY'::text) || '-' || lpad(nextval('grievance_no_seq'::regclass)::text, 6, '0'::text))")) @map("grievance_no")
+  companyId          String    @map("company_id") @db.Uuid
+  raisedBy           String    @map("raised_by") @db.Uuid
+  packageId          String    @map("package_id") @db.Uuid
+  category           String
+  subject            String
+  description        String
+  amountInvolved     Decimal?  @map("amount_involved") @db.Decimal(16, 2)
+  relatedRef         String?   @map("related_ref")
+  duplicateOf        String?   @map("duplicate_of") @db.Uuid
+  status             String    @default("Submitted")
+  currentLevel       Int       @default(1) @map("current_level") @db.SmallInt
+  officerL1Id        String?   @map("officer_l1_id") @db.Uuid
+  officerL2Id        String?   @map("officer_l2_id") @db.Uuid
+  officerL3Id        String?   @map("officer_l3_id") @db.Uuid
+  currentOfficerId   String?   @map("current_officer_id") @db.Uuid
+  submittedAt        DateTime  @map("submitted_at") @db.Timestamptz(6)
+  slaStartAt         DateTime  @map("sla_start_at") @db.Timestamptz(6)
+  levelStartedAt     DateTime  @map("level_started_at") @db.Timestamptz(6)
+  ackDueAt           DateTime? @map("ack_due_at") @db.Timestamptz(6)
+  acknowledgedAt     DateTime? @map("acknowledged_at") @db.Timestamptz(6)
+  originalDeadline   DateTime  @map("original_deadline") @db.Timestamptz(6)
+  currentDeadline    DateTime  @map("current_deadline") @db.Timestamptz(6)
+  pausedAt           DateTime? @map("paused_at") @db.Timestamptz(6)
+  pausedWorkingDays  Int       @default(0) @map("paused_working_days")
+  resolvedAt         DateTime? @map("resolved_at") @db.Timestamptz(6)
+  resolutionReply    String?   @map("resolution_reply")
+  autoCloseAt        DateTime? @map("auto_close_at") @db.Timestamptz(6)
+  closedAt           DateTime? @map("closed_at") @db.Timestamptz(6)
+  reopenCount        Int       @default(0) @map("reopen_count")
+  reopenedAt         DateTime? @map("reopened_at") @db.Timestamptz(6)
+  breachedAt         DateTime? @map("breached_at") @db.Timestamptz(6)
+  satisfactionRating Int?      @map("satisfaction_rating") @db.SmallInt
+  satisfactionComment String?  @map("satisfaction_comment")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  company Company @relation(fields: [companyId], references: [id])
+  raiser User @relation("RaisedBy", fields: [raisedBy], references: [id])
+  package Package @relation(fields: [packageId], references: [id])
+  duplicate Grievance? @relation("Duplicate", fields: [duplicateOf], references: [id])
+  duplicates Grievance[] @relation("Duplicate")
+  officerL1 User? @relation("OfficerL1", fields: [officerL1Id], references: [id])
+  officerL2 User? @relation("OfficerL2", fields: [officerL2Id], references: [id])
+  officerL3 User? @relation("OfficerL3", fields: [officerL3Id], references: [id])
+  currentOfficer User? @relation("CurrentOfficer", fields: [currentOfficerId], references: [id])
+  escalations GrievanceEscalation[]
+  pauses GrievancePause[]
+  messages GrievanceMessage[]
+  notes InternalNote[]
+  attachments Attachment[]
+  history GrievanceHistory[]
+  notifications Notification[]
+
+  @@index([companyId], map: "idx_griev_company")
+  @@index([currentOfficerId], map: "idx_griev_officer")
+  @@index([status], map: "idx_griev_status")
+  @@index([companyId, packageId, category, submittedAt(sort: Desc)], map: "idx_griev_dup_lookup")
+  @@map("grievances")
+}
+
+model GrievanceEscalation {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  grievanceId    String   @map("grievance_id") @db.Uuid
+  cycle          Int      @default(0)
+  fromLevel      Int      @map("from_level") @db.SmallInt
+  toLevel        Int?     @map("to_level") @db.SmallInt
+  fromOfficerId  String?  @map("from_officer_id") @db.Uuid
+  toOfficerId    String?  @map("to_officer_id") @db.Uuid
+  escalatedAt    DateTime @map("escalated_at") @db.Timestamptz(6)
+
+  grievance  Grievance @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+  fromOfficer User? @relation("EscalationFrom", fields: [fromOfficerId], references: [id])
+  toOfficer   User? @relation("EscalationTo", fields: [toOfficerId], references: [id])
+  @@unique([grievanceId, cycle, fromLevel])
+  @@map("grievance_escalations")
+}
+
+model GrievancePause {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  grievanceId      String    @map("grievance_id") @db.Uuid
+  pausedAt         DateTime  @map("paused_at") @db.Timestamptz(6)
+  resumedAt        DateTime? @map("resumed_at") @db.Timestamptz(6)
+  workingDaysPaused Int?     @map("working_days_paused")
+
+  grievance Grievance @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+  @@index([grievanceId], map: "idx_pauses_griev")
+  @@map("grievance_pauses")
+}
+
+model GrievanceMessage {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  grievanceId String   @map("grievance_id") @db.Uuid
+  senderId    String   @map("sender_id") @db.Uuid
+  senderRole  String   @map("sender_role")
+  kind        String   @default("message")
+  body        String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  grievance Grievance @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+  sender    User      @relation(fields: [senderId], references: [id])
+  attachments Attachment[]
+  @@index([grievanceId, createdAt], map: "idx_msg_griev")
+  @@map("grievance_messages")
+}
+
+model InternalNote {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  grievanceId String   @map("grievance_id") @db.Uuid
+  authorId    String   @map("author_id") @db.Uuid
+  body        String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  grievance Grievance @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+  author    User      @relation(fields: [authorId], references: [id])
+  attachments Attachment[]
+  @@index([grievanceId, createdAt], map: "idx_notes_griev")
+  @@map("internal_notes")
+}
+
+model Attachment {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  grievanceId String   @map("grievance_id") @db.Uuid
+  messageId   String?  @map("message_id") @db.Uuid
+  noteId      String?  @map("note_id") @db.Uuid
+  isInternal  Boolean  @default(false) @map("is_internal")
+  uploadedBy  String   @map("uploaded_by") @db.Uuid
+  fileName    String   @map("file_name")
+  mimeType    String?  @map("mime_type")
+  sizeBytes   BigInt?  @map("size_bytes")
+  url         String
+  publicId    String?  @map("public_id")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  grievance Grievance        @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+  message   GrievanceMessage? @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  note      InternalNote?     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+  uploader  User             @relation(fields: [uploadedBy], references: [id])
+  @@index([grievanceId], map: "idx_att_griev")
+  @@map("attachments")
+}
+
+model GrievanceHistory {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  grievanceId   String    @map("grievance_id") @db.Uuid
+  action        String
+  fromStatus    String?   @map("from_status")
+  toStatus      String?   @map("to_status")
+  fromLevel     Int?      @map("from_level") @db.SmallInt
+  toLevel       Int?      @map("to_level") @db.SmallInt
+  actorId       String?   @map("actor_id") @db.Uuid
+  fromOfficerId String?   @map("from_officer_id") @db.Uuid
+  toOfficerId   String?   @map("to_officer_id") @db.Uuid
+  detail        String?
+  createdAt     DateTime  @map("created_at") @db.Timestamptz(6)
+
+  grievance  Grievance @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+  actor      User?     @relation("HistoryActor", fields: [actorId], references: [id])
+  fromOfficer User?    @relation("HistoryFromOfficer", fields: [fromOfficerId], references: [id])
+  toOfficer   User?    @relation("HistoryToOfficer", fields: [toOfficerId], references: [id])
+  @@index([grievanceId, createdAt], map: "idx_hist_griev")
+  @@map("grievance_history")
+}
+
+model Notification {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  grievanceId String?  @map("grievance_id") @db.Uuid
+  channel     String
+  event       String
+  subject     String
+  body        String
+  isRead      Boolean  @default(false) @map("is_read")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user      User       @relation(fields: [userId], references: [id])
+  grievance Grievance? @relation(fields: [grievanceId], references: [id], onDelete: Cascade)
+  @@index([userId, createdAt(sort: Desc)], map: "idx_notif_user")
+  @@map("notifications_outbox")
+}
+
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  actorId    String?  @map("actor_id") @db.Uuid
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  action     String
+  field      String?
+  oldValue   Json?    @map("old_value") @db.JsonB
+  newValue   Json?    @map("new_value") @db.JsonB
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  actor User? @relation(fields: [actorId], references: [id])
+  @@index([entityType, entityId, createdAt], map: "idx_audit_entity")
+  @@map("audit_log")
+}

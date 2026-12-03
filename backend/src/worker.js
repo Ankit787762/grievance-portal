@@ -1,9 +1,13 @@
 require('dotenv').config();
-const { pool } = require('./config/db');
+const { pool, prisma } = require('./config/db');
 const { startWorkers } = require('./jobs');
 
 async function start() {
-  await pool.query('SELECT 1');
+  if (prisma) {
+    await prisma.$queryRaw`SELECT 1`;
+  } else {
+    await pool.query('SELECT 1');
+  }
   if (process.env.ENABLE_WORKERS === 'false') {
     console.log('Workflow workers are disabled by ENABLE_WORKERS.');
     await pool.end();
