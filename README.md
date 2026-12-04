@@ -242,7 +242,7 @@ Requirements: Node.js, npm, and PostgreSQL, with separate application and `_test
 
 Open the Vite URL printed in the terminal. Configure `CORS_ORIGIN` on the backend if the frontend uses a different origin.
 
-## Security note
+## Security notes
 
 - Do not commit `.env` files, production credentials, or real user data.
 - The Compose credentials and local PostgreSQL configuration are for a local demo only. Set unique secrets, restrict database access, configure `CORS_ORIGIN`, and use appropriate storage/database services before deployment.
