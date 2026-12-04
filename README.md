@@ -1,145 +1,212 @@
 # Contractor Grievance Redressal Portal
 
-A grievance-tracking portal for road-project contractors and client officers. It provides company-scoped contractor access, level-based officer routing, working-day SLAs, automatic escalation, auditable workflow changes, and a development test clock. Variant D is implemented: officers can be assigned named alternates for leave periods.
+A web portal for contractors to raise and track project grievances, and for client officers to review, resolve, and escalate them. This project implements **Assignment 2** of the case study and **Variant D: officer leave with a named alternate**.
 
-## Run locally
+## Features
 
-### Recommended Docker setup
+- Contractors submit grievances with a package, category, subject, description, optional amount/reference, and attachments. A contractor can see only grievances belonging to their company.
+- Level 1, Level 2, and Level 3 officers are selected by an admin-managed category-and-package routing table.
+- Officers can acknowledge, review, request contractor information, add private internal notes, and resolve grievances with a written reply.
+- Contractors can reply, accept a resolution, or reopen a grievance within the allowed dispute period.
+- Working-day SLAs use India Standard Time (IST), skip Sundays, 2nd and 4th Saturdays, and configured holidays, and start on the next working day for submissions after 18:00.
+- The SLA clock pauses while a grievance is awaiting the contractor. The original and adjusted deadlines are retained.
+- A background worker processes overdue escalations and automatic closure without requiring a user to open the app.
+- **Variant D:** admins can record an officer's leave and named alternate. A grievance arriving or escalating during leave is assigned to the alternate, with both officers recorded in the history.
+- Internal notes and internal attachments are restricted to officers/admins; contractor API responses and exports are company-scoped.
+- The portal includes notifications, audit/history views, dashboards, duplicate suggestions, PDF acknowledgement letters, satisfaction ratings, and Excel register export.
+- An admin-only development test clock makes deadline and escalation scenarios easier to demonstrate.
 
-Requirements: Docker Desktop.
+## Technology and architecture
+
+- **Frontend:** React, React Router, and Vite.
+- **API:** Node.js and Express, with JWT authentication and role-based authorization.
+- **Database:** PostgreSQL. Prisma Client is used to access PostgreSQL; the schema is described in `backend/prisma/schema.prisma`, and versioned SQL migrations are in `backend/db/migrations/`.
+- **Background processing:** a separate Node.js worker checks for due escalations and automatic closures.
+- **Local file storage:** private uploaded files are stored in a Docker volume. Cloudinary can be configured for a deployment if desired.
+- **Local orchestration:** Docker Compose starts PostgreSQL, migration/bootstrap/seed jobs, the API, worker, and frontend in dependency order.
+
+In the Compose setup, the frontend is available on port `5173`, the API on `5000`, and PostgreSQL on `5432`. The API and worker share the same database and uploaded-file volume. Migration, admin bootstrap, and demo seeding are one-time jobs: they exit after completing successfully; this is expected.
+
+## Run with Docker (recommended)
+
+Requirements: Docker Desktop with Docker Compose.
+
+From the repository root:
 
 ```powershell
 docker compose up --build
 ```
 
-This starts local PostgreSQL, migrations, the initial admin bootstrap, demo-data seeding,
-the Express API, the automatic escalation/closure worker, and the frontend. The seed
-creates a sample contractor/company, Level 1–3 officers, package `DEMO-01`, and routing
-for every grievance category. Seeded demo accounts are refreshed from the demo password
-variables whenever the seed runs. PostgreSQL and uploaded files use Docker volumes and
-remain available after container restarts.
+To run it in the background instead:
 
-- Frontend: http://localhost:5173
-- Backend API: http://localhost:5000/api
-- Backend health: http://localhost:5000/health
+```powershell
+docker compose up --build -d
+```
 
-The Docker setup intentionally uses local PostgreSQL and local private attachment storage.
-It does not require Neon or Cloudinary credentials. Docker overrides `DATABASE_URL`,
-`TEST_DATABASE_URL`, `STORAGE_MODE`, and `LOCAL_STORAGE_DIR`.
-The local Docker frontend build enables the Test clock tab; the backend still restricts
-Test clock API access to authenticated admins in development mode.
+Open:
 
-The demo accounts are `contractor.demo@example.test` and
-`officer.l1@example.test` / `officer.l2@example.test` / `officer.l3@example.test`.
-Their default passwords are in the root `.env.example`. These credentials are for local
-demo use only; set your own values before exposing a deployment.
+- Portal: http://localhost:5173
+- API: http://localhost:5000/api
+- Health check: http://localhost:5000/health
 
-For custom bootstrap credentials or a custom JWT secret, copy the root `.env.example`
-to `.env` and change its values before startup:
+The first startup creates the local database schema, bootstraps an admin, and seeds a demo contractor/company, Level 1–3 officers, package `DEMO-01`, and routing rules for all categories. The database and uploaded files persist in Docker volumes across normal restarts.
+
+### Local demo logins
+
+When there is **no root `.env` file** and the database is fresh, Docker Compose uses these local demo credentials:
+
+| Role | Email | Password |
+|---|---|---|
+| Admin | `admin@example.local` | `ChangeMe123456!` |
+| Contractor | `contractor.demo@example.test` | `DemoContractor!2026` |
+| Level 1 officer | `officer.l1@example.test` | `DemoOfficer!2026` |
+| Level 2 officer | `officer.l2@example.test` | `DemoOfficer!2026` |
+| Level 3 officer | `officer.l3@example.test` | `DemoOfficer!2026` |
+
+These are **local evaluation credentials only**. Do not use them for a public or production deployment.
+
+### Custom local credentials
+
+Docker Compose automatically reads a root-level `.env` file, if present. To create one from the example:
 
 ```powershell
 Copy-Item .env.example .env
-docker compose up --build
 ```
 
-If the Docker database already has an admin account and you later change the bootstrap
-credentials in the root `.env`, apply them to that existing account without resetting
-the database:
+Edit `.env` before the first startup if you want custom admin/JWT credentials. With the committed `.env.example`, the admin email is `admin@example.local` and the example admin password is `ChangeThisDemoPassword123!`; the demo contractor/officer passwords are also listed there. Values in `.env` override Compose defaults.
+
+The bootstrap job creates an admin only if the database has no admin yet. Changing `.env` after the admin already exists does **not** change that account's password. To apply changed bootstrap credentials to an existing local database, run:
 
 ```powershell
 docker compose run --build --rm bootstrap npm run admin:update
 ```
 
-Start again with:
+Never commit your personal `.env` file or use real credentials in this demo.
+
+### Stop, restart, and reset
 
 ```powershell
-docker compose up
+# Stop containers; keep database and uploaded files
+docker compose down
+
+# Restart running services
+docker compose restart
 ```
 
-Remove the Docker data volumes for a completely fresh local database:
+To erase the local database and uploaded files and start from a completely fresh demo, run:
 
 ```powershell
 docker compose down -v
+docker compose up --build
 ```
 
-Requirements: Node.js, npm, and PostgreSQL. Create a regular application database and a separate test database whose name ends with `_test`. Do not point integration tests at a production or remote database: the test helper migrates and truncates its configured test database.
+**Warning:** `docker compose down -v` deletes the PostgreSQL and upload volumes, including local data. Do not use it unless you intend to reset the demo.
 
-Configure `backend/.env` with local values:
+## Data model
 
-```dotenv
-NODE_ENV=development
-PORT=5000
-DATABASE_URL=postgresql://postgres:your_local_password@localhost:5432/grievance
-TEST_DATABASE_URL=postgresql://postgres:your_local_password@localhost:5432/grievance_test
-JWT_SECRET=replace_with_a_unique_secret_of_at_least_32_characters
-STORAGE_MODE=local
-LOCAL_STORAGE_DIR=./uploads
-BOOTSTRAP_ADMIN_NAME=Portal Administrator
-BOOTSTRAP_ADMIN_EMAIL=admin@example.local
-BOOTSTRAP_ADMIN_PASSWORD=replace_with_a_unique_password
-WORKER_INTERVAL_MS=60000
-```
+- **Company:** contractor organization. A company can have multiple contractor user accounts.
+- **User:** a unique email and one role: contractor, officer, or admin. A contractor account is associated with one company; officers have a level (1–3).
+- **Package:** project/contract package selected on each grievance.
+- **Routing rule:** maps a category and package to an officer at each level.
+- **Grievance:** records the company, submitting user, package, category, description, status, assigned officers, deadlines, pause state, resolution, and closure information.
+- **Supporting records:** messages, private internal notes, attachments, history, escalation records, pause records, notification outbox entries, and audit log entries.
+- **Administration records:** holidays, officer leave/alternates, and the development test-clock offset.
 
-In the `backend` directory:
+## Workflow and SLA rules
 
-```powershell
-npm install
-npm run prisma:generate
-npm run migrate
-npm run bootstrap:admin
-npm run dev
-```
+The main workflow is:
 
-The database client is powered by Prisma ORM. Use `npm run db:push` for local
-schema prototyping or `npm run db:migrate` to deploy Prisma migrations.
+`Submitted → Acknowledged → Under review ⇄ Awaiting contractor → Resolved → Closed`
 
-In a second backend terminal, start the durable background worker:
+A contractor may dispute a resolution by reopening it within 10 days. If no contractor response is received after resolution, the worker closes the grievance after 10 working days.
 
-```powershell
-npm run worker
-```
+SLA rules:
 
-In the `frontend` directory, create `.env` containing `VITE_API_URL=http://localhost:5000/api`, then run:
+- All application deadline calculations use IST.
+- Working days exclude Sundays, the 2nd and 4th Saturdays, and holidays configured in the database.
+- A grievance submitted after 18:00 starts its SLA on the next working day.
+- Level 1 acknowledgement is due in 2 working days; Level 1 resolution is due in 7 working days.
+- Level 2 and Level 3 each receive 5 working days.
+- Awaiting-contractor time pauses the SLA; when the contractor replies, the deadline is extended by the paused working days.
+- A missed level deadline escalates the grievance. After Level 3, it is marked `Breached`.
+- Escalations are persisted and protected against duplicates across worker restarts/concurrent workers.
 
-```powershell
-npm install
-npm run dev
-```
+## Variant D: leave and alternate
 
-Open the Vite URL printed in the terminal. Configure `CORS_ORIGIN` on the backend if the frontend uses a different origin. Local file uploads are private and are served through authenticated API routes; Cloudinary is optional.
+An admin records an officer's leave dates and names an active alternate at the same level. If a grievance arrives or escalates while the configured officer is on leave, assignment is redirected to that alternate. The grievance history records the original officer and the alternate who received it. Existing grievances retain their routing snapshot; routing-table changes affect new grievances.
 
-## SLA, clock, and leave behavior
+## Assumptions and scope
 
-- Working days use Asia/Kolkata time, skip Sundays, 2nd/4th Saturdays, and configured holidays. A submission after 18:00 starts its SLA on the next working day.
-- Level 1 acknowledgement is due in 2 working days; Level 1 resolution in 7. Levels 2 and 3 each receive 5 working days.
-- Awaiting-contractor pauses are tracked; the deadline is moved by the working days paused, and the original deadline remains available for comparison.
-- The worker runs without a browser session. Escalations are transactionally claimed and recorded with a uniqueness constraint so concurrent workers/restarts do not duplicate a level transition. After Level 3, an overdue case is marked Breached.
-- Configure leave and a same-level active alternate in Admin. Submission or escalation during leave is assigned to that alternate, and case history records the redirect.
-- In development, an admin can set/advance the Test clock from Admin. The clock offset is stored in PostgreSQL and audited; use the application worker to process cases that become due.
-- Contractors can view grievances for their company only. Internal notes, internal attachments, and audit details are officer/admin-only; register exports follow the requesting user's access scope.
+- This is a single-client portal for contractor companies, client officers, and administrators.
+- Each contractor user belongs to one company. Multiple users may belong to the same company. The company is taken from the authenticated account, not selected on the grievance form.
+- Each grievance is associated with one package. The portal does not model a contractor user belonging to multiple contractor companies.
+- A company's users see grievances for their company; officers see grievances assigned to them; admins manage the portal.
+- Holidays and officer leave are maintained by an admin.
+- Email notifications are recorded in the notification outbox; this local demo does not require a live email provider.
+- Test-clock controls are for development/demo use and are not intended as a production time-setting feature.
 
-## Tests and checks
+## Panel scenario
+
+Use the admin Test clock to set the required test date/time and configure the next Monday as a holiday. Raise a grievance on Friday at 17:00, then verify its deadline. Put it in `Awaiting contractor` for 2 working days, reply as the contractor, and verify that the deadline moves by exactly 2 working days. Advance past the deadline and run the worker; restart the server/worker, advance again, and verify that an escalation is not duplicated. Finally, use a contractor account to request another company's grievance and an internal note directly through the API; access must be denied.
+
+## Tests
 
 From `backend`:
 
 ```powershell
 npm test
+```
+
+The standard suite covers unit and non-database tests. Integration tests require a local PostgreSQL test database whose name ends in `_test`; they migrate and reset that database. **Never point integration tests at production or a database containing data you need.**
+
+Example, when PostgreSQL is available locally:
+
+```powershell
 $env:TEST_DATABASE_URL = 'postgresql://postgres:your_local_password@localhost:5432/grievance_test'
 npm run test:integration
 ```
 
-The regular suite skips database integration tests. The integration command requires an explicitly configured local PostgreSQL URL whose database name ends in `_test`; it applies migrations and resets that database. The suite covers company privacy, internal-note/file access, the Friday/holiday and pause panel scenario, escalation idempotency, and dashboard data. To execute the panel workflow manually, use the development Test clock, create the specified holiday/routing, and run the worker after advancing time.
+The integration tests cover company privacy, private notes/attachments, the SLA pause and holiday scenario, escalation idempotency, and dashboard data.
 
-From `frontend`, run `npm run build`.
+From `frontend`:
 
-## Included features
+```powershell
+npm run build
+```
 
-- User, company, package, holiday, routing, and leave/alternate administration.
-- Duplicate grievance suggestions, attachments, notifications outbox, audit history, and dashboard metrics.
-- PDF acknowledgement, contractor satisfaction rating at closure, and role-scoped Excel register export.
-- Private local attachment storage and a separate worker for automatic escalation and closure.
+## Run without Docker
 
+Requirements: Node.js, npm, and PostgreSQL, with separate application and `_test` databases.
 
-## Configuration and security
+1. Configure `backend/.env` with `NODE_ENV`, `DATABASE_URL`, `TEST_DATABASE_URL`, `JWT_SECRET`, local storage settings, and bootstrap admin credentials. Example values are in `.env.example`; use local database credentials.
+2. From `backend`, run:
 
-Never commit `.env` files or use real credentials in tests. Rotate credentials if they have been shared outside the intended secret store. Use a unique `JWT_SECRET` and database passwords, and set `CORS_ORIGIN` to the frontend origin for your deployment. Cloudinary settings are only needed when using Cloudinary storage.
+   ```powershell
+   npm install
+   npm run prisma:generate
+   npm run migrate
+   npm run bootstrap:admin
+   npm run seed:demo
+   npm run dev
+   ```
+
+3. In a second `backend` terminal, start the background worker:
+
+   ```powershell
+   npm run worker
+   ```
+
+4. Configure `frontend/.env` with `VITE_API_URL=http://localhost:5000/api`. From `frontend`, run:
+
+   ```powershell
+   npm install
+   npm run dev
+   ```
+
+Open the Vite URL printed in the terminal. Configure `CORS_ORIGIN` on the backend if the frontend uses a different origin.
+
+## Security notes
+
+- Do not commit `.env` files, production credentials, or real user data.
+- The Compose credentials and local PostgreSQL configuration are for a local demo only. Set unique secrets, restrict database access, configure `CORS_ORIGIN`, and use appropriate storage/database services before deployment.
+- Contractor privacy is enforced by API authorization and company scoping, not only by frontend filtering. Internal notes and attachments are restricted to staff roles.
