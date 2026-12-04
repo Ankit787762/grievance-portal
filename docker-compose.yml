@@ -103,7 +103,7 @@ services:
       STORAGE_MODE: local
       LOCAL_STORAGE_DIR: /app/uploads
       ENABLE_WORKERS: "true"
-      WORKER_INTERVAL_MS: "60000"
+      WORKER_INTERVAL_MS: "5000"
       JWT_SECRET: ${JWT_SECRET:-docker-development-only-secret-change-before-production}
     volumes:
       - backend_uploads:/app/uploads
