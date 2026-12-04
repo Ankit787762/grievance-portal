@@ -16,7 +16,7 @@ A web portal for contractors to raise and track project grievances, and for clie
 - The portal includes notifications, audit/history views, dashboards, duplicate suggestions, PDF acknowledgement letters, satisfaction ratings, and Excel register export.
 - An admin-only development test clock makes deadline and escalation scenarios easier to demonstrate.
 
-## Technology and architecture
+## Technology stack
 
 - **Frontend:** React, React Router, and Vite.
 - **API:** Node.js and Express, with JWT authentication and role-based authorization.
@@ -25,7 +25,25 @@ A web portal for contractors to raise and track project grievances, and for clie
 - **Local file storage:** private uploaded files are stored in a Docker volume. Cloudinary can be configured for a deployment if desired.
 - **Local orchestration:** Docker Compose starts PostgreSQL, migration/bootstrap/seed jobs, the API, worker, and frontend in dependency order.
 
-In the Compose setup, the frontend is available on port `5173`, the API on `5000`, and PostgreSQL on `5432`. The API and worker share the same database and uploaded-file volume. Migration, admin bootstrap, and demo seeding are one-time jobs: they exit after completing successfully; this is expected.
+## Architecture
+
+```mermaid
+flowchart LR
+    U[Contractor / Officer / Admin] --> B[Browser]
+    B --> FE[React + Vite frontend]
+    FE -->|REST JSON + JWT| API[Express API]
+    API -->|Prisma Client / parameterized SQL| DB[(PostgreSQL)]
+    API -->|file bytes| FS[(Private uploads volume)]
+    API -->|attachment metadata| DB
+    W[Workflow worker] -->|checks due work| DB
+    INIT[Migration + bootstrap + demo seed jobs] -->|initialize| DB
+```
+
+The browser sends API requests with a JWT. Express routes authenticate the user, check the role and company/officer scope, validate input, and pass the request to the relevant service. Services use database transactions for workflow changes and persist the grievance update together with its history, audit event, and notification-outbox entries.
+
+The worker is a separate process, not part of a browser request. It periodically checks the database for overdue grievances and resolved items ready for auto-close. Escalations are protected by database uniqueness constraints so concurrent workers or restarts do not create a duplicate escalation. Attachment file contents are stored in the uploads volume; their ownership and metadata are stored in PostgreSQL.
+
+At startup, Compose waits for PostgreSQL health, runs migrations, bootstraps the initial admin if needed, and seeds demo records before the API and worker start. The frontend starts after the API is healthy. In the Compose setup, the frontend is available on port `5173`, the API on `5000`, and PostgreSQL on `5432`. Migration, admin bootstrap, and demo seeding are one-time jobs: they exit after completing successfully; this is expected.
 
 ## Run with Docker (recommended)
 
@@ -112,13 +130,15 @@ docker compose up --build
 - **Supporting records:** messages, private internal notes, attachments, history, escalation records, pause records, notification outbox entries, and audit log entries.
 - **Administration records:** holidays, officer leave/alternates, and the development test-clock offset.
 
+Key relationships: one company can have multiple contractor users and grievances; each grievance belongs to one company and one package; routing rules select an officer per package, category, and level; a grievance can have multiple messages, notes, attachments, history entries, pauses, and escalation records.
+
 ## Workflow and SLA rules
 
 The main workflow is:
 
 `Submitted → Acknowledged → Under review ⇄ Awaiting contractor → Resolved → Closed`
 
-A contractor may dispute a resolution by reopening it within 10 days. If no contractor response is received after resolution, the worker closes the grievance after 10 working days.
+A contractor may dispute a resolution by reopening it before the implementation's 10-working-day auto-close deadline. If no contractor response is received after resolution, the worker closes the grievance after 10 working days.
 
 SLA rules:
 
@@ -135,6 +155,22 @@ SLA rules:
 
 An admin records an officer's leave dates and names an active alternate at the same level. If a grievance arrives or escalates while the configured officer is on leave, assignment is redirected to that alternate. The grievance history records the original officer and the alternate who received it. Existing grievances retain their routing snapshot; routing-table changes affect new grievances.
 
+## Assignment 2 coverage
+
+| Assignment requirement | Project implementation |
+|---|---|
+| Category/package routing | Admin-managed routing rules assign an officer for each level. The selected officers are saved on the grievance so later routing edits affect new grievances only. |
+| Working-day SLA | IST calculator skips Sundays, 2nd/4th Saturdays, and database holidays; it handles submissions after 18:00 and the L1/L2/L3 deadlines. |
+| Pause while awaiting contractor | Pause and resume events are stored; the current deadline is extended by the working days paused while the original deadline remains available. |
+| Automatic escalation and closure | A separate worker processes due escalation and auto-close work. Database locks and unique escalation records prevent duplicate processing across restarts/concurrent workers. |
+| Development test clock | Admins can adjust the development clock to exercise deadline and escalation scenarios. |
+| Private notes and attachments | Internal notes and internal files are staff-only. Contractor access is checked in API/database queries, including direct resource requests and exports. |
+| Duplicate suggestions | Similar grievances from the same company, package, and category are suggested when the subject matches within the previous 30 days; contractors can link a same-company grievance. |
+| Notifications | Workflow events are written to the in-app/email notification outbox. No external email service is required for the local demo. |
+| Dashboard | Admin/officer views include open grievances by level/category, ageing buckets, officer breach rates, and average resolution time. |
+| Audit and tests | Workflow changes write audit/history records. Unit and integration tests cover working-day rules, pauses, escalation, and privacy boundaries. |
+| Assigned variant | Variant D redirects work to a named same-level alternate during leave and records both officers in history. |
+
 ## Assumptions and scope
 
 - This is a single-client portal for contractor companies, client officers, and administrators.
@@ -142,6 +178,7 @@ An admin records an officer's leave dates and names an active alternate at the s
 - Each grievance is associated with one package. The portal does not model a contractor user belonging to multiple contractor companies.
 - A company's users see grievances for their company; officers see grievances assigned to them; admins manage the portal.
 - Holidays and officer leave are maintained by an admin.
+- The resolution dispute/reopen cutoff uses the same 10-working-day deadline as automatic closure in this implementation.
 - Email notifications are recorded in the notification outbox; this local demo does not require a live email provider.
 - Test-clock controls are for development/demo use and are not intended as a production time-setting feature.
 
